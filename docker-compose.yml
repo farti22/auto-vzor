@@ -1,0 +1,29 @@
+services:
+  detector:
+    build:
+      context: .
+      dockerfile: detector/Dockerfile
+    ports:
+      - "${DETECTOR_PORT:-8001}:8000"
+    volumes:
+      - ./models:/models:ro
+
+  analyzer:
+    build:
+      context: .
+      dockerfile: analyzer/Dockerfile
+    ports:
+      - "${ANALYZER_PORT:-8002}:8000"
+
+  ui:
+    build:
+      context: .
+      dockerfile: ui/Dockerfile
+    ports:
+      - "${UI_PORT:-8501}:8501"
+    environment:
+      DETECTOR_URL: http://detector:8000
+      ANALYZER_URL: http://analyzer:8000
+    depends_on:
+      - detector
+      - analyzer
