@@ -1,0 +1,15 @@
+@startuml c4-context
+title C4: контекст
+
+actor "Пользователь" as user
+rectangle "АвтоВзор" as system {
+  note right
+    Находит на видео
+    пешеходов, транспорт
+    и препятствия.
+    Предупреждает водителя.
+  end note
+}
+
+user --> system : загружает видео,\nсмотрит предупреждения
+@enduml

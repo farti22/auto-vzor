@@ -32,7 +32,7 @@ services:
       ANALYZER_URL: http://analyzer:8000
       DATA_DIR: /data
     volumes:
-      - ./data:/data:ro
+      - ./data:/data
     depends_on:
       - detector
       - analyzer

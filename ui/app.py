@@ -1,30 +1,50 @@
 import os
 import uuid
+from pathlib import Path
 
 import requests
 import streamlit as st
 
 DETECTOR_URL = os.environ["DETECTOR_URL"]
 ANALYZER_URL = os.environ["ANALYZER_URL"]
+DATA_DIR = Path(os.environ.get("DATA_DIR", "/data"))
+VIDEO_SUFFIXES = {".mp4", ".avi", ".mkv", ".webm", ".mov"}
 
 st.title("АвтоВзор")
 
 session_id = st.session_state.setdefault("session_id", uuid.uuid4().hex)
-model = st.selectbox("Модель", requests.get(f"{DETECTOR_URL}/models", timeout=5).json())
-frame = st.file_uploader("Кадр", type=["jpg", "jpeg", "png"])
+model_options = requests.get(f"{DETECTOR_URL}/models", timeout=5).json()
+model = st.selectbox("Модель", model_options)
+uploaded = st.file_uploader("Видео", type=[s.lstrip(".") for s in VIDEO_SUFFIXES])
 
-if not model:
+video = None
+if uploaded:
+    path = DATA_DIR / Path(uploaded.name).name
+    path.write_bytes(uploaded.getbuffer())
+    video = path.name
+    st.video(str(path))
+
+if not model_options:
     st.warning("Модели ещё не подключены")
-elif frame:
-    st.image(frame)
-    result = requests.post(
-        f"{DETECTOR_URL}/detect",
-        files={"frame": frame.getvalue()},
-        data={"session_id": session_id, "frame_id": 0, "model": model},
+elif not video:
+    st.info("Загрузите видео — оно сохранится и начнётся разбор")
+elif st.button("Разобрать"):
+    requests.post(
+        f"{DETECTOR_URL}/sessions",
+        json={"session_id": session_id, "source": "file", "video": video, "model": model},
         timeout=30,
-    ).json()
-    events = requests.post(f"{ANALYZER_URL}/frames", json=result, timeout=5).json()
+    ).raise_for_status()
+
+result = requests.get(f"{DETECTOR_URL}/sessions/{session_id}", timeout=5)
+events = requests.get(
+    f"{ANALYZER_URL}/events",
+    params={"session_id": session_id},
+    timeout=5,
+).json()
+
+if result.ok:
     st.subheader("Детекции")
-    st.json(result)
-    st.subheader("События")
-    st.json(events)
+    st.json(result.json())
+
+st.subheader("События")
+st.json(events)

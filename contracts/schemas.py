@@ -28,6 +28,16 @@ class DetectionResult(BaseModel):
     detections: list[Detection]
 
 
+Source = Literal["file", "stream"]
+
+
+class StartSession(BaseModel):
+    session_id: str
+    source: Source = "file"
+    video: str
+    model: str
+
+
 class Event(BaseModel):
     session_id: str
     frame_id: int

@@ -1,0 +1,24 @@
+@startuml c4-container
+title C4: контейнеры
+
+actor "Пользователь" as user
+
+rectangle "АвтоВзор" {
+  [UI] as ui
+  [Детектор] as detector
+  [Анализатор] as analyzer
+}
+
+folder "Диск" {
+  [data] as data
+  [models] as models
+}
+
+user --> ui : загружает видео
+ui --> data : сохранить файл
+ui --> detector : начать разбор,\nкакой кадр сейчас
+ui --> analyzer : какие предупреждения
+detector --> data : читать кадры
+detector --> models : взять модель
+detector --> analyzer : JSON с объектами
+@enduml

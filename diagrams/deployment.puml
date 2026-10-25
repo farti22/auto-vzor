@@ -1,0 +1,22 @@
+@startuml deployment
+title Развёртывание
+
+node "Хост" {
+  folder "data" as data
+  folder "models" as models
+
+  node "Docker Compose" {
+    artifact "ui :8501" as ui
+    artifact "detector :8001" as detector
+    artifact "analyzer :8002" as analyzer
+  }
+}
+
+data -down- ui
+data -down- detector
+models -down- detector
+
+ui --> detector : HTTP
+ui --> analyzer : HTTP
+detector --> analyzer : HTTP
+@enduml
