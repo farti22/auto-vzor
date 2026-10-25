@@ -5,5 +5,5 @@ COPY analyzer/requirements.txt .
 RUN --mount=type=cache,id=pip,target=/root/.cache/pip \
     pip install -r requirements.txt
 COPY contracts ./contracts
-COPY analyzer/app.py .
+COPY analyzer/ .
 CMD ["uvicorn", "app:app", "--host", "0.0.0.0", "--port", "8000"]

@@ -8,6 +8,7 @@ services:
     environment:
       ANALYZER_URL: http://analyzer:8000
       DATA_DIR: /data
+      MODELS_DIR: /models
     volumes:
       - ./models:/models:ro
       - ./data:/data:ro
