@@ -5,8 +5,14 @@ services:
       dockerfile: detector/Dockerfile
     ports:
       - "${DETECTOR_PORT:-8001}:8000"
+    environment:
+      ANALYZER_URL: http://analyzer:8000
+      DATA_DIR: /data
     volumes:
       - ./models:/models:ro
+      - ./data:/data:ro
+    depends_on:
+      - analyzer
 
   analyzer:
     build:
@@ -24,6 +30,9 @@ services:
     environment:
       DETECTOR_URL: http://detector:8000
       ANALYZER_URL: http://analyzer:8000
+      DATA_DIR: /data
+    volumes:
+      - ./data:/data:ro
     depends_on:
       - detector
       - analyzer
