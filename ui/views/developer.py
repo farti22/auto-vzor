@@ -19,7 +19,9 @@ def render(backend: Backend, session_id: str, models: list[str]) -> None:
     elif not video:
         st.info("Загрузите видео — оно сохранится и начнётся разбор")
     elif st.button("Разобрать"):
-        backend.start_session(session_id, model, "file", video)
+        error = backend.start_session(session_id, model, "file", video)
+        if error:
+            st.error(error)
 
     result = backend.result(session_id)
     if result.ok:

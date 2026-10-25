@@ -19,12 +19,17 @@ def render(backend: Backend, session_id: str, models: list[str]) -> None:
     if not models:
         st.warning("Система ещё не готова")
     elif stream_on and not st.session_state.get("stream_on"):
-        backend.start_session(session_id, default_model, "stream")
-        st.session_state.stream_on = True
+        error = backend.start_session(session_id, default_model, "stream")
+        if error:
+            st.error(error)
+        else:
+            st.session_state.stream_on = True
     elif not stream_on:
         st.session_state.stream_on = False
         if video and st.button("Смотреть"):
-            backend.start_session(session_id, default_model, "file", video)
+            error = backend.start_session(session_id, default_model, "file", video)
+            if error:
+                st.error(error)
 
     if not video and not stream_on:
         st.info("Загрузите видео или включите поток")
