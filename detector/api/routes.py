@@ -23,7 +23,7 @@ def models() -> list[str]:
 
 @router.get("/videos")
 def videos() -> list[str]:
-    """Какие видео лежат в папке data на диске."""
+    """Какие видео лежат в папке data/videos."""
     return catalog.list_videos()
 
 

@@ -3,5 +3,8 @@ __pycache__/
 .env
 data/*
 !data/.gitkeep
+!data/videos/
+data/videos/*
+!data/videos/.gitkeep
 models/*
 !models/.gitkeep

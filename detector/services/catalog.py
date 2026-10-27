@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from core.config import DATA_DIR, MODEL_SUFFIXES, MODELS_DIR, VIDEO_SUFFIXES
+from core.config import MODEL_SUFFIXES, MODELS_DIR, VIDEO_SUFFIXES, VIDEOS_DIR
 
 
 def list_files(directory: Path, suffixes: set[str]) -> list[str]:
@@ -16,7 +16,7 @@ def list_models() -> list[str]:
 
 
 def list_videos() -> list[str]:
-    return list_files(DATA_DIR, VIDEO_SUFFIXES)
+    return list_files(VIDEOS_DIR, VIDEO_SUFFIXES)
 
 
 def model_path(name: str) -> Path:
@@ -25,4 +25,4 @@ def model_path(name: str) -> Path:
 
 
 def video_path(name: str) -> Path:
-    return DATA_DIR / Path(name).name
+    return VIDEOS_DIR / Path(name).name
