@@ -1,4 +1,13 @@
 services:
+  mediamtx:
+    image: bluenviron/mediamtx:1.11.3
+    ports:
+      - "8554:8554"
+      - "8888:8888"
+      - "8889:8889"
+    volumes:
+      - ./mediamtx.yml:/mediamtx.yml:ro
+
   detector:
     build:
       context: .
@@ -6,14 +15,12 @@ services:
     ports:
       - "${DETECTOR_PORT:-8001}:8000"
     environment:
-      ANALYZER_URL: http://analyzer:8000
+      SERVER_URL: http://server:8000
       DATA_DIR: /data
       MODELS_DIR: /models
     volumes:
       - ./models:/models:ro
       - ./data:/data:ro
-    depends_on:
-      - analyzer
 
   analyzer:
     build:
@@ -22,6 +29,27 @@ services:
     ports:
       - "${ANALYZER_PORT:-8002}:8000"
 
+  server:
+    build:
+      context: .
+      dockerfile: server/Dockerfile
+    ports:
+      - "${SERVER_PORT:-8003}:8000"
+    environment:
+      DETECTOR_URL: http://detector:8000
+      ANALYZER_URL: http://analyzer:8000
+      DATA_DIR: /data
+      DB_PATH: /data/server.db
+      MEDIAMTX_RTSP: rtsp://mediamtx:8554
+      MEDIAMTX_RTSP_PUBLIC: rtsp://localhost:8554
+      MEDIAMTX_HLS_PUBLIC: http://localhost:8888
+    volumes:
+      - ./data:/data
+    depends_on:
+      - detector
+      - analyzer
+      - mediamtx
+
   ui:
     build:
       context: .
@@ -29,11 +57,11 @@ services:
     ports:
       - "${UI_PORT:-8501}:8501"
     environment:
-      DETECTOR_URL: http://detector:8000
-      ANALYZER_URL: http://analyzer:8000
+      SERVER_URL: http://server:8000
+      SESSION_ID: ${SESSION_ID:-}
       DATA_DIR: /data
+      MEDIAMTX_HLS_URL: http://localhost:8888
     volumes:
       - ./data:/data
     depends_on:
-      - detector
-      - analyzer
+      - server

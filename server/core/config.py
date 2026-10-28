@@ -1,0 +1,12 @@
+# Адреса внутренних сервисов, MediaMTX и файл истории.
+
+import os
+from pathlib import Path
+
+DETECTOR_URL = os.environ["DETECTOR_URL"]
+ANALYZER_URL = os.environ["ANALYZER_URL"]
+DATA_DIR = Path(os.environ.get("DATA_DIR", "/data"))
+DB_PATH = Path(os.environ.get("DB_PATH", str(DATA_DIR / "server.db")))
+MEDIAMTX_RTSP = os.environ.get("MEDIAMTX_RTSP", "")
+MEDIAMTX_RTSP_PUBLIC = os.environ.get("MEDIAMTX_RTSP_PUBLIC", "rtsp://localhost:8554")
+MEDIAMTX_HLS_PUBLIC = os.environ.get("MEDIAMTX_HLS_PUBLIC", "http://localhost:8888")

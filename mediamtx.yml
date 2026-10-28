@@ -1,0 +1,17 @@
+# Принимает публикацию и отдаёт RTSP / HLS. Путь = session_id.
+
+logLevel: warn
+rtsp: yes
+rtspAddress: :8554
+hls: yes
+hlsAddress: :8888
+hlsVariant: mpegts
+# HLS собираем сразу после RTSP, т.к. виснет поток.
+hlsAlwaysRemux: yes
+hlsSegmentDuration: 500ms
+hlsSegmentCount: 24
+webrtc: yes
+webrtcAddress: :8889
+
+paths:
+  all_others:

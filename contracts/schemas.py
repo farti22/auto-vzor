@@ -1,4 +1,4 @@
-# Общий контракт между детектором, анализатором и UI.
+# Общие модели: detector, analyzer, server, UI.
 
 from typing import Literal
 
@@ -6,6 +6,7 @@ from pydantic import BaseModel
 
 ObjectClass = Literal["person", "vehicle", "obstacle"]
 EventType = Literal["sudden_appearance", "approaching"]
+Source = Literal["file", "stream"]
 
 
 class BBox(BaseModel):
@@ -25,27 +26,49 @@ class Detection(BaseModel):
 
 
 class DetectionResult(BaseModel):
-    """Результат разбора одного кадра."""
+    """Результат разбора одного кадра. session_id не меняется."""
     session_id: str
     frame_id: int
     timestamp: float
     model: str
+    frame_w: float = 0
+    frame_h: float = 0
     detections: list[Detection]
 
 
-Source = Literal["file", "stream"]
-
-
 class StartSession(BaseModel):
-    """Запрос на старт разбора файла или потока."""
+    """Детектор начинает разбор уже известной сессии."""
     session_id: str
     source: Source = "file"
     video: str = ""
+    rtsp_url: str = ""
     model: str
 
 
+class RegisterStream(BaseModel):
+    """Регистрация входа: файл или RTSP. session_id выдаёт server."""
+    source: Source = "file"
+    video: str = ""
+    rtsp_url: str = ""
+    car_id: str = ""
+    model: str = ""
+
+
+class Session(BaseModel):
+    """Один поток / одна машина."""
+    session_id: str
+    source: Source
+    video: str = ""
+    rtsp_url: str = ""
+    car_id: str = ""
+    model: str
+    created_at: float
+    output_rtsp: str = ""
+    output_hls: str = ""
+
+
 class Event(BaseModel):
-    """Предупреждение для водителя."""
+    """Предупреждение для водителя и для клиента API."""
     session_id: str
     frame_id: int
     timestamp: float

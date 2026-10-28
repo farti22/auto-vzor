@@ -6,17 +6,23 @@ node "Хост" {
   folder "models" as models
 
   node "Docker Compose" {
-    artifact "ui :8501" as ui
+    artifact "mediamtx :8554/:8888" as mtx
+    artifact "server :8003" as server
     artifact "detector :8001" as detector
     artifact "analyzer :8002" as analyzer
+    artifact "ui :8501" as ui
   }
 }
 
-data -down- ui
+data -down- server
 data -down- detector
+data -down- ui
 models -down- detector
 
-ui --> detector : HTTP
-ui --> analyzer : HTTP
-detector --> analyzer : HTTP
+ui --> server : HTTP API
+ui --> mtx : HLS {id}_out
+server --> detector : HTTP
+server --> analyzer : HTTP
+server --> mtx : RTSP {id}_out
+detector --> server : POST /frames
 @enduml

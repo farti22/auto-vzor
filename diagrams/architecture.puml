@@ -1,0 +1,24 @@
+@startuml architecture
+title Архитектура (потоки данных)
+
+left to right direction
+
+actor "Клиент / UI" as Client
+
+rectangle "MediaMTX" as MTX
+rectangle "server" as Server
+rectangle "detector" as Det
+rectangle "analyzer" as Ana
+database "SQLite" as DB
+
+Client --> Server : POST /streams\nGET /events
+Client --> MTX : HLS/RTSP\n{session_id}_out
+
+Server --> Det : POST /sessions
+Det --> Server : POST /frames\n(JSON + JPEG)
+Server --> Ana : POST /frames
+Ana --> Server : события
+Server --> MTX : overlay +\nffmpeg RTSP
+Server --> DB : сессии,\nсобытия
+
+@enduml

@@ -1,15 +1,15 @@
 @startuml c4-context
 title C4: контекст
 
-actor "Пользователь" as user
+actor "Клиент / UI\n(борт, Streamlit)" as client
 rectangle "АвтоВзор" as system {
   note right
-    Находит на видео
-    пешеходов, транспорт
-    и препятствия.
-    Предупреждает водителя.
+    API: регистрация потока, события.
+    Видео: HLS/RTSP с рамками
+    (путь {session_id}_out в MediaMTX).
   end note
 }
 
-user --> system : загружает видео,\nсмотрит предупреждения
+client --> system : POST /streams, GET /events
+client --> system : смотреть {session_id}_out
 @enduml

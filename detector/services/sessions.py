@@ -1,10 +1,10 @@
-# Одна поездка: проверить вход, прогнать пайплайн, запомнить кадр, отдать в анализатор.
+# POST /sessions: проверки, прогрев YOLO, старт worker.
+
+import time
 
 from contracts.schemas import DetectionResult, StartSession
 from core.errors import ModelNotFound, VideoNotFound
-from services import analyzer_client, catalog, pipeline
-
-results: dict[str, DetectionResult] = {}  # последний кадр по сессии
+from services import catalog, state, worker, yolo
 
 
 def start(session: StartSession) -> DetectionResult:
@@ -13,11 +13,14 @@ def start(session: StartSession) -> DetectionResult:
     if session.source == "file" and not catalog.video_path(session.video).is_file():
         raise VideoNotFound
 
-    result = pipeline.detect(session)
-    results[session.session_id] = result
-    analyzer_client.send(result)
+    result = DetectionResult(
+        session_id=session.session_id,
+        frame_id=0,
+        timestamp=time.time(),
+        model=session.model,
+        detections=[],
+    )
+    state.results[session.session_id] = result
+    yolo.load(session.model)
+    worker.start(session)
     return result
-
-
-def last(session_id: str) -> DetectionResult | None:
-    return results.get(session_id)

@@ -15,10 +15,6 @@ def list_models() -> list[str]:
     return list_files(MODELS_DIR, MODEL_SUFFIXES)
 
 
-def list_videos() -> list[str]:
-    return list_files(VIDEOS_DIR, VIDEO_SUFFIXES)
-
-
 def model_path(name: str) -> Path:
     # Только имя файла, чтобы путь не ушёл из папки models.
     return MODELS_DIR / Path(name).name

@@ -1,21 +1,18 @@
-# Точка входа UI: переключатель режима (пользак/дев) и общая сессия.
-
-import uuid
+# Референсный клиент. Водитель: ?session= или SESSION_ID. Иначе админ.
 
 import streamlit as st
 
+from core.config import SESSION_ID
 from services.backend import Backend
-from views import developer, user
+from views import admin, output
 
 st.set_page_config(page_title="АвтоВзор")
 st.title("АвтоВзор")
 
-mode = st.sidebar.radio("Режим", ("Пользователь", "Разработчик"))
-session_id = st.session_state.setdefault("session_id", uuid.uuid4().hex)
 backend = Backend()
-models = backend.models()
+session_id = st.query_params.get("session") or SESSION_ID
 
-if mode == "Пользователь":
-    user.render(backend, session_id, models)
+if session_id:
+    output.render(backend, session_id)
 else:
-    developer.render(backend, session_id, models)
+    admin.render(backend)
