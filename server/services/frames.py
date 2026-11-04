@@ -11,12 +11,13 @@ from services import outstream, render, store
 log = logging.getLogger("frames")
 last: dict[str, DetectionResult] = {}
 previews: dict[str, bytes] = {}
+_session = requests.Session()
 
 
 def accept(result: DetectionResult, preview: bytes) -> list[Event]:
     last[result.session_id] = result
     try:
-        response = requests.post(
+        response = _session.post(
             f"{ANALYZER_URL}/frames",
             json=result.model_dump(),
             timeout=5,

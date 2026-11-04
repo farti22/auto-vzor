@@ -20,7 +20,14 @@ if (window.Hls && Hls.isSupported()) {{
     if (pos > 8) video.currentTime = pos - 8;
   }});
   hls.on(Hls.Events.ERROR, (_event, data) => {{
-    if (data.fatal) fail("Поток недоступен (сессия завершена?): " + src);
+    if (!data.fatal) return;
+    if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {{
+      // Поток ещё не опубликован или пропал.
+      errBox.style.display = "none";
+      setTimeout(() => hls.startLoad(), 2000);
+    }} else {{
+      fail("Поток недоступен: " + src);
+    }}
   }});
 }} else if (video.canPlayType("application/vnd.apple.mpegurl")) {{
   video.src = src;

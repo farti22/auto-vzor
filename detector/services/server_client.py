@@ -8,18 +8,19 @@ from contracts.schemas import DetectionResult
 from core.config import SERVER_URL
 
 log = logging.getLogger("server_client")
+_session = requests.Session()
 
 
 def done(session_id: str) -> None:
     try:
-        requests.post(f"{SERVER_URL}/sessions/{session_id}/done", timeout=3)
+        _session.post(f"{SERVER_URL}/sessions/{session_id}/done", timeout=3)
     except requests.RequestException:
         log.warning("server не принял завершение %s", session_id)
 
 
 def send(result: DetectionResult, preview: bytes) -> None:
     try:
-        response = requests.post(
+        response = _session.post(
             f"{SERVER_URL}/frames",
             data={"result": result.model_dump_json()},
             files={"preview": ("frame.jpg", preview, "image/jpeg")},
