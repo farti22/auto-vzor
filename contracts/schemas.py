@@ -63,6 +63,7 @@ class Session(BaseModel):
     car_id: str = ""
     model: str
     created_at: float
+    finished_at: float = 0
     output_rtsp: str = ""
     output_hls: str = ""
 

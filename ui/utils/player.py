@@ -4,10 +4,13 @@
 def html(hls_url: str) -> str:
     return f"""
 <video id="live" controls autoplay muted playsinline style="width:100%;max-height:420px;background:#000"></video>
+<div id="player-err" style="display:none;color:#c62828;font:14px sans-serif;padding:8px 0"></div>
 <script src="https://cdn.jsdelivr.net/npm/hls.js@1.5.17"></script>
 <script>
 const src = {hls_url!r};
 const video = document.getElementById("live");
+const errBox = document.getElementById("player-err");
+function fail(msg) {{ errBox.textContent = msg; errBox.style.display = "block"; }}
 if (window.Hls && Hls.isSupported()) {{
   const hls = new Hls({{ liveSyncDurationCount: 6 }});
   hls.loadSource(src);
@@ -16,8 +19,13 @@ if (window.Hls && Hls.isSupported()) {{
     const pos = hls.liveSyncPosition;
     if (pos > 8) video.currentTime = pos - 8;
   }});
-}} else {{
+  hls.on(Hls.Events.ERROR, (_event, data) => {{
+    if (data.fatal) fail("Поток недоступен (сессия завершена?): " + src);
+  }});
+}} else if (video.canPlayType("application/vnd.apple.mpegurl")) {{
   video.src = src;
+}} else {{
+  fail("hls.js не загрузился с CDN (нет интернета?). Откройте поток во внешнем плеере: " + src);
 }}
 </script>
 """

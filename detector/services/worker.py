@@ -33,19 +33,6 @@ def _open(session: StartSession) -> cv2.VideoCapture:
     return capture
 
 
-def _read_frame(capture: cv2.VideoCapture, *, stream: bool):
-    ok, frame = capture.read()
-    if not ok:
-        return None
-    if not stream:
-        return frame
-    while capture.grab():
-        ok, newer = capture.retrieve()
-        if ok:
-            frame = newer
-    return frame
-
-
 def _jpeg(frame) -> bytes:
     ok, buffer = cv2.imencode(".jpg", frame, [int(cv2.IMWRITE_JPEG_QUALITY), 70])
     return buffer.tobytes() if ok else b""
@@ -68,13 +55,20 @@ def _run(session: StartSession) -> None:
 
     while True:
         started = time.time()
-        frame = _read_frame(capture, stream=stream)
-        if frame is None:
+        ok, frame = capture.read()
+        if not ok:
             if not stream:
                 log.info("файл закончился, сессия %s", session.session_id)
                 server_client.done(session.session_id)
                 break
-            capture.set(cv2.CAP_PROP_POS_FRAMES, 0)
+            # RTSP оборвался: переподключаемся, пока источник не вернётся.
+            capture.release()
+            log.warning("потерян поток сессии %s, переподключение", session.session_id)
+            time.sleep(1)
+            capture = _open(session)
+            if not capture.isOpened():
+                log.warning("источник сессии %s недоступен, ждём", session.session_id)
+                time.sleep(4)
             continue
 
         frame_id += 1

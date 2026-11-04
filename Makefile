@@ -20,11 +20,11 @@ build-gpu: ## Собрать образы (детектор с CUDA)
 	$(COMPOSE_GPU) build
 
 start: ## Поднять систему (CPU)
-	$(COMPOSE) up -d
+	$(COMPOSE) up -d --build
 
 start-gpu: ## Поднять систему (детектор с CUDA)
 	@command -v nvidia-smi >/dev/null || { echo "nvidia-smi не найден — GPU-запуск невозможен"; exit 1; }
-	$(COMPOSE_GPU) up -d
+	$(COMPOSE_GPU) up -d --build
 
 stop: ## Остановить систему
 	$(COMPOSE) down

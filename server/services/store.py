@@ -33,7 +33,8 @@ def init() -> None:
                 rtsp_url TEXT,
                 car_id TEXT,
                 model TEXT,
-                created_at REAL
+                created_at REAL,
+                finished_at REAL DEFAULT 0
             );
             CREATE TABLE IF NOT EXISTS events (
                 id INTEGER PRIMARY KEY,
@@ -78,9 +79,13 @@ def add_session(stream: RegisterStream, model: str) -> Session:
     return with_urls(session)
 
 
-def list_sessions() -> list[Session]:
+def list_sessions(active_only: bool = True) -> list[Session]:
+    query = "SELECT * FROM sessions"
+    if active_only:
+        query += " WHERE finished_at = 0"
+    query += " ORDER BY created_at DESC"
     with _connect() as conn:
-        rows = conn.execute("SELECT * FROM sessions ORDER BY created_at").fetchall()
+        rows = conn.execute(query).fetchall()
     return [with_urls(Session(**dict(row))) for row in rows]
 
 
@@ -101,6 +106,14 @@ def delete_session(session_id: str) -> bool:
         ).rowcount
         conn.execute("DELETE FROM events WHERE session_id = ?", (session_id,))
     return deleted > 0
+
+
+def mark_done(session_id: str) -> None:
+    with _connect() as conn:
+        conn.execute(
+            "UPDATE sessions SET finished_at = ? WHERE session_id = ? AND finished_at = 0",
+            (time.time(), session_id),
+        )
 
 
 def add_events(events: list[Event]) -> None:

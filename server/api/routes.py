@@ -31,9 +31,9 @@ def create_stream(stream: RegisterStream) -> Session:
 
 
 @router.get("/sessions")
-def sessions() -> list[Session]:
-    """Все потоки. Для админа."""
-    return store.list_sessions()
+def sessions(active: bool = True) -> list[Session]:
+    """Потоки. По умолчанию только активные; active=false — вся история."""
+    return store.list_sessions(active_only=active)
 
 
 @router.get("/sessions/{session_id}")
@@ -79,7 +79,8 @@ async def push_frame(result: str = Form(), preview: UploadFile | None = None) ->
 
 @router.post("/sessions/{session_id}/done")
 def session_done(session_id: str) -> dict:
-    """Файл доигран: останавливаем ffmpeg и HLS."""
+    """Файл доигран: помечаем сессию завершённой, гасим ffmpeg и HLS."""
+    store.mark_done(session_id)
     outstream.stop(session_id)
     return {"status": "ok"}
 
