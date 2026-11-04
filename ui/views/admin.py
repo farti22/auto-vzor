@@ -5,6 +5,7 @@ import streamlit.components.v1 as components
 
 from core.config import VIDEO_SUFFIXES, VIDEOS_DIR
 from services.backend import Backend
+from utils import player
 from utils.player import html
 from utils.video import save_upload
 
@@ -48,7 +49,10 @@ def render(backend: Backend) -> None:
     }
     session_id = st.selectbox("Сессии", list(labels), format_func=lambda key: labels[key])
     chosen = next(item for item in sessions if item["session_id"] == session_id)
+    st.caption(f"HLS (~2-4 с): {chosen['output_hls']}")
     components.html(html(chosen["output_hls"]), height=440)
+    st.caption(f"WebRTC (~0.3-0.5 с): {chosen['output_webrtc']}")
+    components.html(player.webrtc_html(chosen["output_webrtc"]), height=460)
     live(backend, session_id)
 
 

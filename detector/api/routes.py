@@ -4,7 +4,7 @@ from fastapi import APIRouter, HTTPException
 
 from contracts.schemas import DetectionResult, StartSession
 from core.errors import ModelLoadError, ModelNotFound, VideoNotFound
-from services import catalog, sessions
+from services import catalog, sessions, worker
 
 router = APIRouter()
 
@@ -17,6 +17,18 @@ def health() -> dict:
 @router.get("/models")
 def models() -> list[str]:
     return catalog.list_models()
+
+
+@router.get("/sessions")
+def list_sessions() -> list[str]:
+    """Какие сессии сейчас реально разбираются (для сверки с server)."""
+    return worker.running()
+
+
+@router.delete("/sessions/{session_id}")
+def stop_session(session_id: str) -> dict:
+    worker.stop(session_id)
+    return {"status": "ok"}
 
 
 @router.post("/sessions")

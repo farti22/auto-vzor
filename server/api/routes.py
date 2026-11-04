@@ -1,10 +1,15 @@
 # Публичное API. Streamlit в ui/ только для демо.
 
+import logging
+
+import requests
 from fastapi import APIRouter, Form, HTTPException, UploadFile
 from fastapi.responses import Response
 
 from contracts.schemas import DetectionResult, Event, RegisterStream, Session
 from services import detector_client, frames, outstream, store, streams
+
+log = logging.getLogger("routes")
 
 router = APIRouter()
 
@@ -90,5 +95,9 @@ def stop_stream(session_id: str) -> dict:
     """Остановить поток, когда клиент закончил."""
     if not store.delete_session(session_id):
         raise HTTPException(404, "Сессия не найдена")
+    try:
+        detector_client.stop(session_id)
+    except requests.RequestException:
+        log.warning("детектор не остановил воркер %s", session_id[:8])
     outstream.stop(session_id)
     return {"status": "ok"}

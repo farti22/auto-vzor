@@ -12,6 +12,7 @@ from services import outputs
 def with_urls(session: Session) -> Session:
     session.output_rtsp = outputs.public_rtsp(session.session_id)
     session.output_hls = outputs.public_hls(session.session_id)
+    session.output_webrtc = outputs.public_webrtc(session.session_id)
     return session
 
 

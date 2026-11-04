@@ -43,6 +43,7 @@ services:
       MEDIAMTX_RTSP: rtsp://mediamtx:8554
       MEDIAMTX_RTSP_PUBLIC: rtsp://localhost:8554
       MEDIAMTX_HLS_PUBLIC: http://localhost:8888
+      MEDIAMTX_WEBRTC_PUBLIC: http://localhost:8889
     volumes:
       - ./data:/data
     depends_on:

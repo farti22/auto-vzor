@@ -27,7 +27,7 @@ def map_class(name: str) -> ObjectClass:
 
 
 def predict(name: str, frame) -> list[tuple[str, float, tuple[float, float, float, float]]]:
-    result = load(name).predict(frame, verbose=False, device=DEVICE)[0]
+    result = load(name).predict(frame, verbose=False, device=DEVICE, imgsz=640)[0]
     found: list[tuple[str, float, tuple[float, float, float, float]]] = []
     if result.boxes is None:
         return found

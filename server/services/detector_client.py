@@ -10,6 +10,17 @@ def models() -> list[str]:
     return requests.get(f"{DETECTOR_URL}/models", timeout=5).json()
 
 
+def running() -> list[str]:
+    """Какие сессии детектор реально разбирает прямо сейчас."""
+    response = requests.get(f"{DETECTOR_URL}/sessions", timeout=5)
+    response.raise_for_status()
+    return response.json()
+
+
+def stop(session_id: str) -> None:
+    requests.delete(f"{DETECTOR_URL}/sessions/{session_id}", timeout=5)
+
+
 def start(session_id: str, stream: RegisterStream, model: str) -> None:
     payload = StartSession(
         session_id=session_id,

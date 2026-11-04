@@ -29,3 +29,11 @@ if (window.Hls && Hls.isSupported()) {{
 }}
 </script>
 """
+
+
+def webrtc_html(webrtc_url: str) -> str:
+    """Встроенный плеер MediaMTX (WebRTC, задержка ~0.3-0.5 с)."""
+    return f"""
+<iframe src="{webrtc_url}" style="width:100%;height:430px;border:0;background:#000"
+        allow="autoplay; fullscreen; camera; microphone"></iframe>
+"""

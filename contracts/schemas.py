@@ -66,6 +66,7 @@ class Session(BaseModel):
     finished_at: float = 0
     output_rtsp: str = ""
     output_hls: str = ""
+    output_webrtc: str = ""
 
 
 class Event(BaseModel):
