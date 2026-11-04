@@ -37,7 +37,7 @@ def create_stream(stream: RegisterStream) -> Session:
 
 @router.get("/sessions")
 def sessions(active: bool = True) -> list[Session]:
-    """Потоки. По умолчанию только активные; active=false — вся история."""
+    """Потоки. По умолчанию только активные; active=false: вся история."""
     return store.list_sessions(active_only=active)
 
 

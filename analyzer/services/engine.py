@@ -81,13 +81,16 @@ def _step(track: _Track, tau: float | None, result: DetectionResult, track_id: i
             track.below = 0
             track.above = 0
             _, event_type, _ = LEVELS[track.level - 1]
+            message = MESSAGE[event_type]
+            if tau is not None:
+                message = f"{message} (TTC {tau:.1f} c)"
             return Event(
                 session_id=result.session_id,
                 frame_id=result.frame_id,
                 timestamp=result.timestamp,
                 type=event_type,
                 track_id=track_id,
-                message=MESSAGE[event_type],
+                message=message,
             )
         return None
 
