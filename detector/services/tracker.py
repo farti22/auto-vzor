@@ -1,7 +1,9 @@
 # Трекер: один объект держит track_id между кадрами.
-# Потерянные треки живут max_lost кадров: вернувшийся рядом с прежним местом
-# бокс (IoU >= REID_IOU) получает старый id, а не новый. Иначе анализатор
-# принимал бы его за новый объект и кричал о "внезапном появлении".
+# Сопоставление по IoU с ПРЕДСКАЗАННОЙ позицией (последний сдвиг сохраняется),
+# поэтому при скрещивании id не прыгают, а пропавший объект догоняется
+# экстраполяцией и возвращается со своим id (re-ID).
+# Потерянные треки живут MAX_LOST кадров: вернувшийся рядом с прежним местом
+# бокс (IoU >= REID_IOU к предсказанной позиции) получает старый id.
 
 from dataclasses import dataclass
 
@@ -14,7 +16,19 @@ MAX_LOST = 15
 class Track:
     track_id: int
     bbox: tuple[float, float, float, float]
+    prev: tuple[float, float, float, float] | None = None
     lost: int = 0  # кадров с момента последнего совпадения
+
+    def predicted(self) -> tuple[float, float, float, float]:
+        """Куда объект скорее всего сдвинулся: bbox + (bbox - prev)."""
+        if self.prev is None:
+            return self.bbox
+        return tuple(b + (b - p) for b, p in zip(self.bbox, self.prev))
+
+    def advance(self) -> None:
+        """Кадр без детекции: возраст +1, позиция экстраполируется тем же сдвигом."""
+        self.prev, self.bbox = self.bbox, self.predicted()
+        self.lost += 1
 
 
 class IoUTracker:
@@ -34,19 +48,20 @@ class IoUTracker:
                 match = Track(self._next_id, box)
                 self._next_id += 1
             else:
+                match.prev = match.bbox
                 match.bbox = box
                 match.lost = 0
             assigned.append(match)
             ids.append(match.track_id)
 
-        # Не совпавшие треки стареют; слишком старые забываем.
+        # Не совпавшие треки стареют и двигаются по инерции; слишком старые забываем.
         matched = set(assigned)
         alive: list[Track] = []
         for track in self._tracks:
             if track in matched:
                 alive.append(track)
                 continue
-            track.lost += 1
+            track.advance()
             if track.lost <= MAX_LOST:
                 alive.append(track)
         alive.extend(t for t in assigned if t not in self._tracks)
@@ -68,7 +83,7 @@ class IoUTracker:
                 continue
             if (track.lost > 0) != lost_ok:
                 continue
-            score = _iou(box, track.bbox)
+            score = _iou(box, track.predicted())
             if score > best_iou:
                 best, best_iou = track, score
         return best

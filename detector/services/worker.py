@@ -68,59 +68,19 @@ class _LatestFrame:
 
 
 def _run(session: StartSession) -> None:
-    if session.source == "stream":
-        _run_stream(session)
-    else:
-        _run_file(session)
-
-
-def _run_file(session: StartSession) -> None:
-    capture = _open(session)
-    if not capture.isOpened():
-        log.error("Не открылся источник сессии %s", session.session_id)
-        return
-
-    tracks = tracker.IoUTracker()
-    frame_id = 0
-    fps = capture.get(cv2.CAP_PROP_FPS) or 25
-    if fps <= 0 or fps > 60:
-        fps = 25
-    frame_interval = 1.0 / min(fps, 10)
-    log.info("разбор файла сессии %s (~%.0f fps)", session.session_id, 1 / frame_interval)
-
-    try:
-        while not _stop[session.session_id].is_set():
-            started = time.time()
-            ok, frame = capture.read()
-            if not ok:
-                log.info("файл закончился, сессия %s", session.session_id)
-                server_client.done(session.session_id)
-                break
-            frame_id += 1
-            result = pipeline.detect(session, frame, frame_id, tracks)
-            state.results[session.session_id] = result
-            server_client.send(result, _jpeg(frame))
-            time.sleep(max(0, frame_interval - (time.time() - started)))
-    finally:
-        capture.release()
-
-
-def _run_stream(session: StartSession) -> None:
     latest = _LatestFrame()
     stop = _stop[session.session_id]
-    reader = threading.Thread(
-        target=_read_stream, args=(session, latest, stop), daemon=True
-    )
+    reader = threading.Thread(target=_read_loop, args=(session, latest, stop), daemon=True)
     reader.start()
 
     tracks = tracker.IoUTracker()
     frame_id = 0
-    log.info("разбор потока сессии %s (свежие кадры, дроп накопленного)", session.session_id)
+    log.info("разбор сессии %s", session.session_id[:8])
     try:
         while not stop.is_set():
             frame = latest.get()
             if frame is None:
-                time.sleep(0.05)
+                time.sleep(0.03)
                 continue
             frame_id += 1
             result = pipeline.detect(session, frame, frame_id, tracks)
@@ -131,21 +91,37 @@ def _run_stream(session: StartSession) -> None:
         reader.join(timeout=5)
 
 
-def _read_stream(session: StartSession, latest: _LatestFrame, stop: threading.Event) -> None:
-    """Непрерывно забираем кадры из RTSP, держим последний; обрыв → переподключение."""
+def _read_loop(session: StartSession, latest: _LatestFrame, stop: threading.Event) -> None:
+    """Читаем источник и держим последний кадр. Файл доигрываем
+    (done + стоп). Поток переподключаем при обрыве."""
+    stream = session.source == "stream"
     while not stop.is_set():
         capture = _open(session)
         if not capture.isOpened():
             log.error("Не открылся источник сессии %s", session.session_id)
             time.sleep(4)
             continue
-        log.info("подключился к потоку сессии %s", session.session_id)
+        pace = 0.0
+        if not stream:
+            fps = capture.get(cv2.CAP_PROP_FPS) or 25
+            if fps <= 0 or fps > 60:
+                fps = 25
+            pace = 1.0 / fps
+        log.info("источник сессии %s (pace %.0f ms)", session.session_id[:8], pace * 1000)
         while not stop.is_set():
             ok, frame = capture.read()
             if not ok:
                 break
             latest.set(frame)
+            if pace:
+                time.sleep(pace)
         capture.release()
-        if not stop.is_set():
-            log.warning("потерян поток сессии %s, переподключение", session.session_id)
-            time.sleep(1)
+        if stop.is_set():
+            return
+        if not stream:
+            log.info("файл завершен, сессия %s", session.session_id[:8])
+            server_client.done(session.session_id)
+            stop.set()
+            return
+        log.warning("потерян поток сессии %s, переподключение", session.session_id[:8])
+        time.sleep(1)
