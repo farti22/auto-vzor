@@ -19,7 +19,9 @@ LABELS = {
 }
 EVENT_TEXT = {
     "sudden_appearance": "Резко появился объект",
+    "attention": "Объект в зоне внимания",
     "approaching": "Объект приближается",
+    "collision_risk": "Риск столкновения!",
 }
 
 @lru_cache

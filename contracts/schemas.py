@@ -5,7 +5,7 @@ from typing import Literal
 from pydantic import BaseModel
 
 ObjectClass = Literal["person", "vehicle", "obstacle"]
-EventType = Literal["sudden_appearance", "approaching"]
+EventType = Literal["sudden_appearance", "attention", "approaching", "collision_risk"]
 Source = Literal["file", "stream"]
 
 

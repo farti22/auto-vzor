@@ -1,12 +1,20 @@
-# Простой трекер: один и тот же объект держит track_id между кадрами.
+# Трекер: один объект держит track_id между кадрами.
+# Потерянные треки живут max_lost кадров: вернувшийся рядом с прежним местом
+# бокс (IoU >= REID_IOU) получает старый id, а не новый. Иначе анализатор
+# принимал бы его за новый объект и кричал о "внезапном появлении".
 
 from dataclasses import dataclass
 
+MATCH_IOU = 0.3
+REID_IOU = 0.2
+MAX_LOST = 15
 
-@dataclass
+
+@dataclass(eq=False)
 class Track:
     track_id: int
     bbox: tuple[float, float, float, float]
+    lost: int = 0  # кадров с момента последнего совпадения
 
 
 class IoUTracker:
@@ -18,22 +26,47 @@ class IoUTracker:
         assigned: list[Track] = []
         ids: list[int] = []
         for box in boxes:
-            match = self._best(box, assigned)
+            # Сначала живые треки, потом недавно потерянные (re-ID).
+            match = self._best(box, assigned, min_iou=MATCH_IOU, lost_ok=False)
+            if match is None:
+                match = self._best(box, assigned, min_iou=REID_IOU, lost_ok=True)
             if match is None:
                 match = Track(self._next_id, box)
                 self._next_id += 1
             else:
                 match.bbox = box
+                match.lost = 0
             assigned.append(match)
             ids.append(match.track_id)
-        self._tracks = assigned
+
+        # Не совпавшие треки стареют; слишком старые забываем.
+        matched = set(assigned)
+        alive: list[Track] = []
+        for track in self._tracks:
+            if track in matched:
+                alive.append(track)
+                continue
+            track.lost += 1
+            if track.lost <= MAX_LOST:
+                alive.append(track)
+        alive.extend(t for t in assigned if t not in self._tracks)
+        self._tracks = alive
         return ids
 
-    def _best(self, box: tuple[float, float, float, float], assigned: list[Track]) -> Track | None:
+    def _best(
+        self,
+        box: tuple[float, float, float, float],
+        assigned: list[Track],
+        *,
+        min_iou: float,
+        lost_ok: bool,
+    ) -> Track | None:
         best: Track | None = None
-        best_iou = 0.3
+        best_iou = min_iou
         for track in self._tracks:
             if track in assigned:
+                continue
+            if (track.lost > 0) != lost_ok:
                 continue
             score = _iou(box, track.bbox)
             if score > best_iou:
