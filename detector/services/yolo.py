@@ -1,11 +1,14 @@
 # Загрузка .pt и разбор одного кадра.
 
+import os
+
 from ultralytics import YOLO
 
 from contracts.schemas import ObjectClass
 from services import catalog
 
 _models: dict[str, YOLO] = {}
+DEVICE = os.environ.get("YOLO_DEVICE", "cpu")
 
 
 def load(name: str) -> YOLO:
@@ -24,7 +27,7 @@ def map_class(name: str) -> ObjectClass:
 
 
 def predict(name: str, frame) -> list[tuple[str, float, tuple[float, float, float, float]]]:
-    result = load(name).predict(frame, verbose=False, device="cpu")[0]
+    result = load(name).predict(frame, verbose=False, device=DEVICE)[0]
     found: list[tuple[str, float, tuple[float, float, float, float]]] = []
     if result.boxes is None:
         return found
