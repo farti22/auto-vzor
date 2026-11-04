@@ -3,7 +3,7 @@
 from fastapi import APIRouter, HTTPException
 
 from contracts.schemas import DetectionResult, StartSession
-from core.errors import ModelNotFound, VideoNotFound
+from core.errors import ModelLoadError, ModelNotFound, VideoNotFound
 from services import catalog, sessions
 
 router = APIRouter()
@@ -27,3 +27,8 @@ def start(session: StartSession) -> DetectionResult:
         raise HTTPException(404, "Модель не найдена")
     except VideoNotFound:
         raise HTTPException(404, "Видео не найдено")
+    except ModelLoadError as exc:
+        raise HTTPException(
+            400,
+            "Модель не загрузилась. Детали: " + str(exc),
+        ) from exc

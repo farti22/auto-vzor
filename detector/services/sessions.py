@@ -3,7 +3,7 @@
 import time
 
 from contracts.schemas import DetectionResult, StartSession
-from core.errors import ModelNotFound, VideoNotFound
+from core.errors import ModelLoadError, ModelNotFound, VideoNotFound
 from services import catalog, state, worker, yolo
 
 
@@ -21,6 +21,9 @@ def start(session: StartSession) -> DetectionResult:
         detections=[],
     )
     state.results[session.session_id] = result
-    yolo.load(session.model)
+    try:
+        yolo.load(session.model)
+    except Exception as exc:
+        raise ModelLoadError(str(exc)) from exc
     worker.start(session)
     return result

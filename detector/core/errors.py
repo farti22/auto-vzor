@@ -6,3 +6,7 @@ class ModelNotFound(Exception):
 
 class VideoNotFound(Exception):
     """Нет такого видео на диске."""
+
+
+class ModelLoadError(Exception):
+    """Файл .pt есть, но ultralytics его не открыл (возможно другая версия библиотеки)."""

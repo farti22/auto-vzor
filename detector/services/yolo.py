@@ -7,10 +7,6 @@ from services import catalog
 
 _models: dict[str, YOLO] = {}
 
-PERSON = {"person"}
-VEHICLE = {"car", "truck", "bus", "motorcycle", "bicycle", "van", "vehicle"}
-OBSTACLE = {"obstacle", "cone", "barrier", "debris"}
-
 
 def load(name: str) -> YOLO:
     if name not in _models:
@@ -18,15 +14,13 @@ def load(name: str) -> YOLO:
     return _models[name]
 
 
-def map_class(name: str) -> ObjectClass | None:
-    label = name.lower()
-    if label in PERSON:
+def map_class(name: str) -> ObjectClass:
+    label = name.lower().replace("_", " ")
+    if "person" in label or label == "pedestrian":
         return "person"
-    if label in VEHICLE:
+    if any(word in label for word in ("car", "truck", "bus", "motor", "bike", "bicycle")):
         return "vehicle"
-    if label in OBSTACLE:
-        return "obstacle"
-    return None
+    return "obstacle"
 
 
 def predict(name: str, frame) -> list[tuple[str, float, tuple[float, float, float, float]]]:
@@ -36,9 +30,8 @@ def predict(name: str, frame) -> list[tuple[str, float, tuple[float, float, floa
         return found
     names = result.names
     for box in result.boxes:
-        mapped = map_class(str(names[int(box.cls[0])]))
-        if mapped is None:
-            continue
+        cls_name = str(names[int(box.cls[0])])
+        mapped = map_class(cls_name)
         x1, y1, x2, y2 = (float(v) for v in box.xyxy[0])
         found.append((mapped, float(box.conf[0]), (x1, y1, x2, y2)))
     return found
