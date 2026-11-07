@@ -60,16 +60,14 @@ def render(backend: Backend) -> None:
 def live(backend: Backend, session_id: str) -> None:
     if st.session_state.get("live_session") != session_id:
         st.session_state["live_session"] = session_id
-        st.session_state.pop("detections_idle", None)
         st.session_state[f"events_since_{session_id}"] = 0.0
 
-    if not st.session_state.get("detections_idle"):
-        detections = backend.detections(session_id)
-        if detections.ok:
-            st.subheader("Детектор")
-            st.json(detections.json())
-        else:
-            st.session_state["detections_idle"] = True
+    detections = backend.detections(session_id)
+    if detections.ok:
+        st.subheader("Детектор")
+        st.json(detections.json())
+    else:
+        st.caption("Детекций пока нет")
 
     since_key = f"events_since_{session_id}"
     since = float(st.session_state.get(since_key, 0))

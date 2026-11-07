@@ -3,6 +3,9 @@
 # по времени; tau = s/s_dot = -1/(b*s_now), где b это наклон прямой (Theil–Sen,
 # устойчив к выбросам). Зависит только от динамики размера рамки.
 
+MIN_SAMPLES = 5
+
+
 def theil_sen_slope(xs: list[float], ys: list[float]) -> float | None:
     """Медиана попарных наклонов; None, если точек < 2 или все x совпадают."""
     if len(xs) < 2:
@@ -22,7 +25,7 @@ def theil_sen_slope(xs: list[float], ys: list[float]) -> float | None:
 def scale_ttc(
     samples: list[tuple[float, float]],
     *,
-    min_samples: int = 5,
+    min_samples: int = MIN_SAMPLES,
     min_span: float = 0.3,
     max_ttc: float = 8.0,
 ) -> float | None:
@@ -47,19 +50,3 @@ def scale_ttc(
     if tau <= 0 or tau > max_ttc:
         return None
     return tau
-
-
-def in_path(bbox: tuple[float, float, float, float], frame_w: float, frame_h: float) -> bool:
-    """Нижняя центральная точка рамки в трапециевидном коридоре движения.
-
-    Коридор сужается к горизонту: у верхней границы (0.5*h) полуширина 0.22*w,
-    у низа кадра 0.35*w. Объекты в соседних полосах не должны триггерить.
-    """
-    x1, y1, x2, y2 = bbox
-    cx = (x1 + x2) / 2
-    y_bottom = y2
-    if y_bottom < frame_h * 0.5:
-        return False
-    t = min(1.0, (y_bottom - frame_h * 0.5) / (frame_h * 0.5))
-    half_w = (0.22 + (0.35 - 0.22) * t) * frame_w
-    return abs(cx - frame_w / 2) <= half_w

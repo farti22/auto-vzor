@@ -6,7 +6,9 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
 
-from contracts.schemas import DetectionResult, Event
+from contracts.corridor import corridor_polygon, in_path
+from contracts.schemas import CLASS_LABEL, DetectionResult, Event
+from core.config import DEBUG
 
 ICON_DIR = Path(__file__).resolve().parent.parent / "assets" / "icons"
 
@@ -14,17 +16,6 @@ COLORS = {
     "person": (50, 210, 50),
     "vehicle": (50, 160, 255),
     "obstacle": (230, 60, 60),
-}
-LABELS = {
-    "person": "Человек",
-    "vehicle": "Машина",
-    "obstacle": "Препятствие",
-}
-EVENT_TEXT = {
-    "sudden_appearance": "Резко появился объект",
-    "attention": "Объект в зоне внимания",
-    "approaching": "Объект приближается",
-    "collision_risk": "Риск столкновения!",
 }
 # Баннер тёмный полупрозрачный, уровень тревоги кодирует цветной знак.
 BAR_COLOR = (30, 30, 30)
@@ -54,18 +45,36 @@ def _icon(event_type: str) -> Image.Image | None:
     return Image.open(path).convert("RGBA")
 
 
+def _corridor_outline(draw: ImageDraw.ImageDraw, image: Image.Image) -> None:
+    polygon = corridor_polygon(image.width, image.height)
+    draw.line([*polygon, polygon[0]], fill=(255, 210, 0, 230), width=2)
+
+
+def _foot_points(draw: ImageDraw.ImageDraw, image: Image.Image, result: DetectionResult) -> None:
+    """Точка, по которой решается in_path: низ рамки по центру."""
+    for detection in result.detections:
+        box = (detection.bbox.x1, detection.bbox.y1, detection.bbox.x2, detection.bbox.y2)
+        cx = (box[0] + box[2]) / 2
+        foot = box[3]
+        color = (80, 220, 80, 255) if in_path(box, image.width, image.height) else (230, 50, 50, 255)
+        radius = 5
+        draw.ellipse((cx - radius, foot - radius, cx + radius, foot + radius), fill=color)
+
+
 def compose(preview: bytes, result: DetectionResult, events: list[Event]) -> bytes:
     image = Image.open(BytesIO(preview)).convert("RGBA")
     draw = ImageDraw.Draw(image)
     label_font = _font(15)
     event_font = _font(17)
     debug_font = _font(12)
+    if DEBUG:
+        _corridor_outline(draw, image)
 
     for detection in result.detections:
         color = COLORS.get(detection.cls, (200, 200, 200))
         box = (detection.bbox.x1, detection.bbox.y1, detection.bbox.x2, detection.bbox.y2)
         draw.rectangle(box, outline=color, width=3)
-        caption = f"{LABELS.get(detection.cls, detection.cls)} #{detection.track_id}"
+        caption = f"{CLASS_LABEL.get(detection.cls, detection.cls)} #{detection.track_id}"
         tw, th = _text_size(draw, caption, label_font)
         pad = 4
         label_top = max(0, box[1] - th - pad * 2)
@@ -75,15 +84,18 @@ def compose(preview: bytes, result: DetectionResult, events: list[Event]) -> byt
         )
         draw.text((box[0] + pad, label_top + pad), caption, fill=(0, 0, 0), font=label_font)
 
+    if DEBUG:
+        _foot_points(draw, image, result)
+
     # Уведомления снизу по центру: полупрозрачный баннер, значок + текст + debug-строка.
     overlay = Image.new("RGBA", image.size, (0, 0, 0, 0))
     odraw = ImageDraw.Draw(overlay)
     bottom = image.height - BOTTOM_MARGIN
     layout = []
     for event in reversed(events[-2:]):
-        text = EVENT_TEXT.get(event.type, event.message)
+        text = event.message or event.type
         det = next((d for d in result.detections if d.track_id == event.track_id), None)
-        cls_name = LABELS.get(det.cls, str(det.cls)) if det is not None else "?"
+        cls_name = CLASS_LABEL.get(det.cls, str(det.cls)) if det is not None else "?"
         debug = f"#{event.track_id} {cls_name}"
         glyph = _icon(event.type)
         tw, th = _text_size(draw, text, event_font)

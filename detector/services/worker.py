@@ -62,9 +62,12 @@ class _LatestFrame:
         with self._lock:
             self._frame = frame
 
-    def get(self):
+    def take(self):
+        """Забрать кадр и освободить слот. Повторный вызов без нового set() пустой."""
         with self._lock:
-            return self._frame
+            frame = self._frame
+            self._frame = None
+            return frame
 
 
 def _run(session: StartSession) -> None:
@@ -78,7 +81,7 @@ def _run(session: StartSession) -> None:
     log.info("разбор сессии %s", session.session_id[:8])
     try:
         while not stop.is_set():
-            frame = latest.get()
+            frame = latest.take()
             if frame is None:
                 time.sleep(0.03)
                 continue

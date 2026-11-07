@@ -1,0 +1,41 @@
+@startuml sequence
+title Пайплайн обработки (sequence)
+
+actor "Клиент / админ" as Client
+participant "server" as Server
+participant "detector" as Det
+participant "analyzer" as Ana
+participant "MediaMTX" as MTX
+actor "Экран водителя" as Driver
+
+== Регистрация потока ==
+Client -> Server: POST /streams (файл или RTSP, модель)
+Server -> Server: session_id (uuid) → SQLite\npublic URLs ({id}_out)
+Server -> Det: POST /sessions (StartSession)
+Det -> Det: проверка модели/видео, загрузка YOLO (прогрев)
+Det --> Server: 200, старт worker-а
+Server --> Client: Session (session_id, output_hls, output_webrtc)
+
+== Обработка кадра (цикл, ~10-15 fps) ==
+Det -> Det: читатель: свежий кадр\n(дроп накопленного, темп источника)
+Det -> Det: YOLO predict (imgsz=640)\nIoU-трекер, re-ID потерянных
+Det -> Server: POST /frames (JSON DetectionResult + JPEG)
+Server -> Server: кэш последнего кадра
+Server -> Ana: POST /frames (DetectionResult)
+Ana -> Ana: история высот рамки → scale TTC (Theil–Sen)\nin-path фильтр (коридор)\nмашина уровней риска (persist, гистерезис)\nsudden_appearance / hard_brake / drift
+Ana --> Server: [Event] (при повышении уровня)
+Server -> Server: события → SQLite\nPIL: рамки + баннеры (цвет/emoji по уровню)
+Server -> MTX: ffmpeg: JPEG-пайп → H.264 → RTSP {id}_out
+MTX --> Driver: WebRTC (~0.3-0.5 с)\nHLS (~2-4 с)
+
+== События для бортовой системы ==
+Driver -> Server: GET /events?session_id=&since=\n(опрос раз в 2 с, UI)
+
+== Завершение ==
+Det -> Server: POST /sessions/{id}/done (файл доигран)
+Server -> Server: finished_at в SQLite, стоп ffmpeg
+Server ->x MTX: поток {id}_out закрыт
+
+== Самовосстановление (фон) ==
+Server -> Det: reconcile раз в 10 с: GET /sessions\nзапуск недостающих воркеров, стоп лишних
+@enduml

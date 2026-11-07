@@ -29,12 +29,17 @@ Redis не ставим: для нескольких потоков хватае
 
 GPU для детектора (по дефолту CPU): `make build-gpu && make start-gpu` (нужны NVIDIA driver и nvidia-container-toolkit).
 
+## DEBUG режим
+
+Коридор движения и точка низа рамки на выходном кадре: `DEBUG=1` в енвах.
+
 ## Диаграммы
 
 - [Архитектура](diagrams/architecture.puml)
 - [С4 - контекст](diagrams/c4-context.puml)
 - [С4 - контейнеры](diagrams/c4-container.puml)
 - [Поток session_id](diagrams/flow.puml)
+- [Пайплайн обработки (sequence)](diagrams/sequence.puml)
 - [Развёртывание](diagrams/deployment.puml)
 
 ## Команда
