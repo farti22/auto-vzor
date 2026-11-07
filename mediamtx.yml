@@ -1,6 +1,14 @@
 # Принимает публикацию и отдаёт RTSP / HLS. Путь = session_id.
 
 logLevel: warn
+api: yes
+authInternalUsers:
+  - user: any
+    permissions:
+      - action: api
+      - action: read
+      - action: publish
+      - action: playback
 rtsp: yes
 rtspAddress: :8554
 hls: yes
@@ -15,3 +23,7 @@ webrtcAddress: :8889
 
 paths:
   all_others:
+    # Запись опубликованного потока на диск (mux готового битстрима, без перекодирования).
+    record: yes
+    recordFormat: fmp4
+    recordPath: /recordings/%path/%Y-%m-%d_%H-%M-%S

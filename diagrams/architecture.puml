@@ -12,7 +12,7 @@ rectangle "analyzer" as Ana
 database "SQLite" as DB
 
 Client --> Server : POST /streams\nGET /events
-Client --> MTX : HLS/RTSP\n{session_id}_out
+Client --> MTX : WebRTC/RTSP\n{session_id}_out
 
 Server --> Det : POST /sessions
 Det --> Server : POST /frames\n(JSON + JPEG)

@@ -5,6 +5,7 @@ import time
 from uuid import uuid4
 
 from contracts.schemas import Event, RegisterStream, Session
+from contracts.settings import PARAMS, PARAM_BY_KEY, TYPE_NAMES, read_values, validate_update
 from core.config import DB_PATH
 from services import outputs
 
@@ -19,6 +20,7 @@ def with_urls(session: Session) -> Session:
 def _connect() -> sqlite3.Connection:
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(DB_PATH)
+    conn.execute("PRAGMA busy_timeout = 5000")
     conn.row_factory = sqlite3.Row
     return conn
 
@@ -45,6 +47,11 @@ def init() -> None:
                 type TEXT,
                 track_id INTEGER,
                 message TEXT
+            );
+            CREATE TABLE IF NOT EXISTS settings (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL,
+                updated_at REAL
             );
             """
         )
@@ -151,3 +158,47 @@ def list_events(session_id: str, since: float = 0) -> list[Event]:
             (session_id, since),
         ).fetchall()
     return [Event(**dict(row)) for row in rows]
+
+
+def settings_items() -> list[dict]:
+    """Реестр параметров с текущими значениями. Для авто-формы в UI."""
+    values = read_values(DB_PATH)
+    return [
+        {
+            "key": param.key,
+            "ru_name": param.ru_name,
+            "description": param.description,
+            "type": TYPE_NAMES[param.type],
+            "min": param.min,
+            "max": param.max,
+            "default": param.default,
+            "current": values[param.key],
+        }
+        for param in PARAMS
+    ]
+
+
+def save_settings(payload: dict) -> None:
+    """Валидирует и сохраняет значения настроек. ValueError — отклонить запрос."""
+    values = validate_update(payload)
+    now = time.time()
+    with _connect() as conn:
+        conn.executemany(
+            """
+            INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)
+            ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
+            """,
+            [(key, str(value), now) for key, value in values.items()],
+        )
+
+
+def reset_settings(keys: list[str] | None = None) -> None:
+    """Откат к дефолтам: без keys чистит все перекрытия, с keys — только их."""
+    with _connect() as conn:
+        if keys is None:
+            conn.execute("DELETE FROM settings")
+        else:
+            unknown = sorted(set(keys) - set(PARAM_BY_KEY))
+            if unknown:
+                raise ValueError(f"неизвестные ключи: {', '.join(unknown)}")
+            conn.executemany("DELETE FROM settings WHERE key = ?", [(key,) for key in keys])

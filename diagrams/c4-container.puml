@@ -17,7 +17,7 @@ folder "Диск" {
 }
 
 client --> server : POST /streams\nGET /events
-client --> mtx : HLS/RTSP {session_id}_out
+client --> mtx : WebRTC/RTSP {session_id}_out
 server --> detector : POST /sessions
 detector --> videos : file (OpenCV)
 detector --> models : YOLO

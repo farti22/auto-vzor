@@ -9,9 +9,10 @@ participant analyzer
 participant MediaMTX
 
 client -> server : POST /streams
-server --> client : session_id, output_hls
-server -> detector : POST /sessions
+server --> client : session_id, output_webrtc, output_hls
 server -> SQLite : session
+note over server, detector : Файл: черная заглушка и отложенный старт\nRTSP: запуск detector сразу
+server -> detector : POST /sessions
 
 loop кадры
   detector -> server : POST /frames (JSON + JPEG)
@@ -22,7 +23,7 @@ loop кадры
   server -> MediaMTX : ffmpeg RTSP {id}_out
 end
 
-client -> MediaMTX : HLS / RTSP {id}_out
+client -> MediaMTX : WebRTC / RTSP {id}_out
 client -> server : GET /events?session_id=
 
 detector -> server : POST /sessions/{id}/done

@@ -1,6 +1,7 @@
 # Анализ: TTC из роста рамки + машина уровней + ситуации (выезд, тормоз, съезд).
 # Лестница шлёт событие только при повышении. Ситуация — один раз на трек.
-# Вне коридора размер не копим: уровень падает на один за PERSIST_K кадров.
+# Вне коридора размер не копим: уровень падает на один за persist_k кадров.
+# Пороги читаются из общей БД настроек (см. contracts/settings.py).
 
 from collections import deque
 from dataclasses import dataclass, field
@@ -8,34 +9,8 @@ from statistics import median
 
 from contracts.corridor import in_path
 from contracts.schemas import CLASS_LABEL, Detection, DetectionResult, Event
-from services.ttc import MIN_SAMPLES, scale_ttc
-
-# (уровень, тип события, порог tau, с); уровень 0 = норма без события.
-LEVELS: list[tuple[int, str, float]] = [
-    (1, "attention", 4.0),
-    (2, "approaching", 2.5),
-    (3, "collision_risk", 1.2),
-]
-PERSIST_K = 3
-HYSTERESIS = 1.2
-HISTORY_LEN = 12
-SESSION_IDLE_S = 600
-TRACK_MISS_MAX = 15
-
-# Низ рамки ниже этой доли кадра — объект уже близко, не у горизонта.
-CLOSE_Y = 0.62
-SUDDEN_HOLD = 2
-DRIFT_OUTSIDE_MIN = 3
-DRIFT_GROW = 1.05
-DRIFT_HOLD = 2
-DRIFT_GIVE_UP = 4
-# Доля ширины кадра. Меньше — объект едва пересёк границу (съезд),
-# больше — он перестроился поперёк (вклинивание, не съезд).
-LATERAL_CREEP = 0.15
-HARD_BRAKE_MIN = 8
-HARD_BRAKE_FLAT = 1.03
-HARD_BRAKE_GROW = 1.12
-HARD_BRAKE_TAU = 4.0
+from core.settings import cfg
+from services.ttc import scale_ttc
 
 SUDDEN_MESSAGE = {
     "person": "Человек на дороге",
@@ -46,9 +21,18 @@ HARD_BRAKE_MESSAGE = "Машина впереди резко тормозит"
 DRIFT_MESSAGE = "Съезд к препятствию"
 
 
+def _levels() -> list[tuple[int, str, float]]:
+    """(уровень, тип события, порог tau, с); уровень 0 = норма без события."""
+    return [
+        (1, "attention", cfg.get("analyzer.levels.attention.tau")),
+        (2, "approaching", cfg.get("analyzer.levels.approaching.tau")),
+        (3, "collision_risk", cfg.get("analyzer.levels.collision_risk.tau")),
+    ]
+
+
 @dataclass
 class _Track:
-    sizes: deque = field(default_factory=lambda: deque(maxlen=HISTORY_LEN))
+    sizes: deque = field(default_factory=deque)
     level: int = 0
     below: int = 0
     above: int = 0
@@ -96,7 +80,10 @@ def analyze(result: DetectionResult) -> list[Event]:
         track.outside_run = 0
         if height > 0:
             track.sizes.append((result.timestamp, height))
-        if det.bbox.y2 >= CLOSE_Y * result.frame_h:
+            history_len = cfg.get("analyzer.history_len")
+            while len(track.sizes) > history_len:
+                track.sizes.popleft()
+        if det.bbox.y2 >= cfg.get("analyzer.close_y") * result.frame_h:
             track.close_run += 1
         else:
             track.close_run = 0
@@ -110,27 +97,29 @@ def analyze(result: DetectionResult) -> list[Event]:
         if brake:
             events.append(brake)
 
+    track_miss_max = cfg.get("analyzer.track_miss_max")
     for track_id, track in list(session.tracks.items()):
         if track_id in seen:
             continue
         track.missed += 1
-        if track.missed > TRACK_MISS_MAX:
+        if track.missed > track_miss_max:
             del session.tracks[track_id]
     return events
 
 
 def _leave(track: _Track, cx: float, height: float) -> None:
     """Кадр вне коридора: не пишем размер, уровень снижаем по одному."""
+    persist_k = cfg.get("analyzer.persist_k")
     track.outside_run += 1
     track.close_run = 0
     track.inside_since_arm = 0
     track.below = 0
-    if height > 0 and (track.saw_outside or track.outside_run >= DRIFT_OUTSIDE_MIN):
+    if height > 0 and (track.saw_outside or track.outside_run >= cfg.get("analyzer.drift_outside_min")):
         track.saw_outside = True
         track.drift_armed = True
         track.drift_cx = cx
         track.drift_h = height
-    if track.outside_run < PERSIST_K:
+    if track.outside_run < persist_k:
         return
     if track.level > 0:
         track.level -= 1
@@ -163,7 +152,7 @@ def _sudden(track: _Track, det: Detection, result: DetectionResult, cx: float) -
     Машина или препятствие считаются вклиниванием только при заметном
     боковом сдвиге. Возврат на то же место после короткого выхода — нет.
     """
-    if track.sudden_sent or track.close_run < SUDDEN_HOLD:
+    if track.sudden_sent or track.close_run < cfg.get("analyzer.sudden_hold"):
         return None
     if track.drift_armed and det.cls != "person":
         return None
@@ -172,7 +161,7 @@ def _sudden(track: _Track, det: Detection, result: DetectionResult, cx: float) -
             return None
     elif not track.saw_outside or result.frame_w <= 0:
         return None
-    elif abs(cx - track.drift_cx) / result.frame_w < LATERAL_CREEP:
+    elif abs(cx - track.drift_cx) / result.frame_w < cfg.get("analyzer.lateral_creep"):
         return None
     track.sudden_sent = True
     return _make(result, det.track_id, "sudden_appearance", SUDDEN_MESSAGE[det.cls])
@@ -190,23 +179,23 @@ def _drift(
         not track.drift_armed
         or track.drift_sent
         or det.cls == "person"
-        or det.bbox.y2 < CLOSE_Y * result.frame_h
+        or det.bbox.y2 < cfg.get("analyzer.close_y") * result.frame_h
     ):
         return None
     lateral = abs(cx - track.drift_cx) / result.frame_w
-    if lateral >= LATERAL_CREEP:
+    if lateral >= cfg.get("analyzer.lateral_creep"):
         track.drift_armed = False
         return None
     track.inside_since_arm += 1
     closer = abs(cx - result.frame_w / 2) < abs(track.drift_cx - result.frame_w / 2)
-    grown = track.drift_h > 0 and height >= track.drift_h * DRIFT_GROW
-    if track.inside_since_arm >= DRIFT_HOLD and closer and grown:
+    grown = track.drift_h > 0 and height >= track.drift_h * cfg.get("analyzer.drift_grow")
+    if track.inside_since_arm >= cfg.get("analyzer.drift_hold") and closer and grown:
         track.drift_sent = True
         track.drift_armed = False
         return _make(result, det.track_id, "drift", DRIFT_MESSAGE)
-    if track.inside_since_arm >= DRIFT_HOLD and not closer:
+    if track.inside_since_arm >= cfg.get("analyzer.drift_hold") and not closer:
         track.drift_armed = False
-    elif track.inside_since_arm >= DRIFT_GIVE_UP:
+    elif track.inside_since_arm >= cfg.get("analyzer.drift_give_up"):
         track.drift_armed = False
     return None
 
@@ -220,14 +209,16 @@ def _hard_brake(
     """Машина уже в полосе: сначала размер стоял, потом резко вырос."""
     if track.hard_brake_sent or det.cls != "vehicle":
         return None
-    if tau is None or tau >= HARD_BRAKE_TAU or len(track.sizes) < HARD_BRAKE_MIN:
+    if tau is None or tau >= cfg.get("analyzer.hard_brake_tau"):
+        return None
+    if len(track.sizes) < cfg.get("analyzer.hard_brake_min"):
         return None
     heights = [size for _, size in track.sizes]
     mid = len(heights) // 2
     first, second = heights[:mid], heights[mid:]
-    if first[0] <= 0 or first[-1] > first[0] * HARD_BRAKE_FLAT:
+    if first[0] <= 0 or first[-1] > first[0] * cfg.get("analyzer.hard_brake_flat"):
         return None
-    if median(second) <= median(first) * HARD_BRAKE_GROW:
+    if median(second) <= median(first) * cfg.get("analyzer.hard_brake_grow"):
         return None
     track.hard_brake_sent = True
     return _make(result, det.track_id, "hard_brake", f"{HARD_BRAKE_MESSAGE} (TTC {tau:.1f} c)")
@@ -235,36 +226,39 @@ def _hard_brake(
 
 def _step(track: _Track, tau: float | None, result: DetectionResult, det: Detection) -> Event | None:
     """Шаг лестницы. Понижение на один уровень, повышение сразу до фактического порога."""
-    measurable = len(track.sizes) >= MIN_SAMPLES
+    levels = _levels()
+    persist_k = cfg.get("analyzer.persist_k")
+    hysteresis = cfg.get("analyzer.hysteresis")
+    measurable = len(track.sizes) >= cfg.get("analyzer.ttc.min_samples")
     if track.level > 0 and measurable:
-        threshold = LEVELS[track.level - 1][2]
-        if tau is None or tau > threshold * HYSTERESIS:
+        threshold = levels[track.level - 1][2]
+        if tau is None or tau > threshold * hysteresis:
             track.below = 0
             track.above += 1
-            if track.above >= PERSIST_K:
+            if track.above >= persist_k:
                 track.level -= 1
                 track.above = 0
             return None
         track.above = 0
 
-    if track.level >= len(LEVELS) or not measurable or tau is None:
+    if track.level >= len(levels) or not measurable or tau is None:
         track.below = 0
         return None
 
     target = track.level
-    for level, _, threshold in LEVELS:
+    for level, _, threshold in levels:
         if tau < threshold:
             target = level
     if target <= track.level:
         track.below = 0
         return None
     track.below += 1
-    if track.below < PERSIST_K:
+    if track.below < persist_k:
         return None
     track.level = target
     track.below = 0
     track.above = 0
-    event_type = LEVELS[target - 1][1]
+    event_type = levels[target - 1][1]
     return _make(result, det.track_id, event_type, _level_message(event_type, det.cls, tau))
 
 
@@ -293,6 +287,7 @@ def _make(result: DetectionResult, track_id: int, event_type: str, message: str)
 
 
 def _prune(now: float) -> None:
-    stale = [sid for sid, session in _sessions.items() if now - session.last_ts > SESSION_IDLE_S]
+    session_idle_s = cfg.get("analyzer.session_idle_s")
+    stale = [sid for sid, session in _sessions.items() if now - session.last_ts > session_idle_s]
     for sid in stale:
         del _sessions[sid]

@@ -1,15 +1,15 @@
 # Публичное API. Streamlit в ui/ только для демо.
 
-import logging
+from pathlib import Path
+from typing import Any
 
-import requests
-from fastapi import APIRouter, Form, HTTPException, UploadFile
-from fastapi.responses import Response
+from fastapi import APIRouter, Body, Form, HTTPException, UploadFile
+from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import FileResponse, Response
 
 from contracts.schemas import DetectionResult, Event, RegisterStream, Session
+from core.config import RECORDINGS_DIR, VIDEOS_DIR
 from services import detector_client, frames, outstream, store, streams
-
-log = logging.getLogger("routes")
 
 router = APIRouter()
 
@@ -24,6 +24,32 @@ def health() -> dict:
 def models() -> list[str]:
     """Модели с диска детектора. Для регистрации потока."""
     return detector_client.models()
+
+
+@router.get("/settings")
+def settings() -> list[dict]:
+    """Реестр параметров с метаданными и текущими значениями. Для формы в UI."""
+    return store.settings_items()
+
+
+@router.put("/settings")
+def update_settings(payload: dict[str, Any]) -> list[dict]:
+    """Сохранить настройки: только известные ключи, типы и диапазоны проверяются."""
+    try:
+        store.save_settings(payload)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    return store.settings_items()
+
+
+@router.post("/settings/reset")
+def reset_settings(payload: dict[str, Any] = Body(default_factory=dict)) -> list[dict]:
+    """Откат к дефолтам. Без тела — всё; {"keys": [...]} — выбранные параметры."""
+    try:
+        store.reset_settings(payload.get("keys"))
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    return store.settings_items()
 
 
 @router.post("/streams", status_code=201)
@@ -61,11 +87,31 @@ def detections(session_id: str) -> DetectionResult:
 
 @router.get("/sessions/{session_id}/preview")
 def preview(session_id: str) -> Response:
-    """Последний JPEG с рамками (отладка; в проде смотрят HLS)."""
+    """Последний JPEG с рамками для отладки."""
     image = frames.preview(session_id)
     if image is None:
         raise HTTPException(404, "Кадра пока нет")
     return Response(content=image, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+
+
+def _file_response(path: Path | None, missing: str) -> FileResponse:
+    if path is None or not path.is_file():
+        raise HTTPException(404, missing)
+    return FileResponse(path, media_type="video/mp4")
+
+
+@router.get("/videos/{name}")
+def video(name: str) -> FileResponse:
+    """Исходное видео сессии для архива (progressive download, seek по Range)."""
+    return _file_response(VIDEOS_DIR / Path(name).name, "Видео не найдено")
+
+
+@router.get("/recordings/{session_id}")
+def recording(session_id: str) -> FileResponse:
+    """Запись выходного потока сессии от MediaMTX (последний файл)."""
+    folder = RECORDINGS_DIR / f"{Path(session_id).name}_out"
+    files = sorted(folder.glob("*.mp4")) if folder.is_dir() else []
+    return _file_response(files[-1] if files else None, "Запись не найдено")
 
 
 @router.get("/events")
@@ -79,12 +125,12 @@ async def push_frame(result: str = Form(), preview: UploadFile | None = None) ->
     """Кадр от детектора: JSON + preview JPEG."""
     parsed = DetectionResult.model_validate_json(result)
     image = await preview.read() if preview else b""
-    return frames.accept(parsed, image)
+    return await run_in_threadpool(frames.accept, parsed, image)
 
 
 @router.post("/sessions/{session_id}/done")
 def session_done(session_id: str) -> dict:
-    """Файл доигран: помечаем сессию завершённой, гасим ffmpeg и HLS."""
+    """Файл доигран: помечаем сессию завершённой и гасим выходной ffmpeg."""
     store.mark_done(session_id)
     outstream.stop(session_id)
     return {"status": "ok"}
@@ -93,11 +139,6 @@ def session_done(session_id: str) -> dict:
 @router.delete("/streams/{session_id}")
 def stop_stream(session_id: str) -> dict:
     """Остановить поток, когда клиент закончил."""
-    if not store.delete_session(session_id):
+    if not streams.stop_session(session_id, delete=True):
         raise HTTPException(404, "Сессия не найдена")
-    try:
-        detector_client.stop(session_id)
-    except requests.RequestException:
-        log.warning("детектор не остановил воркер %s", session_id[:8])
-    outstream.stop(session_id)
     return {"status": "ok"}

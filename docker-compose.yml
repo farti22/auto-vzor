@@ -1,12 +1,13 @@
 services:
   mediamtx:
-    image: bluenviron/mediamtx:1.11.3
+    image: bluenviron/mediamtx:1.21.0
     ports:
       - "8554:8554"
       - "8888:8888"
       - "8889:8889"
     volumes:
       - ./mediamtx.yml:/mediamtx.yml:ro
+      - ./data/recordings:/recordings
 
   detector:
     build:
@@ -28,6 +29,10 @@ services:
       dockerfile: analyzer/Dockerfile
     ports:
       - "${ANALYZER_PORT:-8002}:8000"
+    environment:
+      DB_PATH: /data/server.db
+    volumes:
+      - ./data:/data:ro
 
   server:
     build:
@@ -60,6 +65,7 @@ services:
       - "${UI_PORT:-8501}:8501"
     environment:
       SERVER_URL: http://server:8000
+      SERVER_PUBLIC_URL: http://localhost:${SERVER_PORT:-8003}
       SESSION_ID: ${SESSION_ID:-}
       DATA_DIR: /data
       MEDIAMTX_HLS_URL: http://localhost:8888

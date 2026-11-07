@@ -1,12 +1,11 @@
-# Экран водителя: HLS и WebRTC рядом для сравнения задержки.
-# События машина берёт через GET /events.
+# Экран потребителя потока: только WebRTC-плеер; HLS — ссылкой на случай
+# плееров без WebRTC. События машина берёт через GET /events.
 
 import streamlit as st
 import streamlit.components.v1 as components
 
 from services.backend import Backend
 from utils import player
-from utils.player import html
 
 
 def render(backend: Backend, session_id: str) -> None:
@@ -14,8 +13,7 @@ def render(backend: Backend, session_id: str) -> None:
     if not session:
         st.error("Сессия не найдена")
         return
-    st.caption(f"HLS (~2-4 с): {session['output_hls']}")
-    components.html(html(session["output_hls"]), height=440)
-    st.caption(f"WebRTC (~0.3-0.5 с): {session['output_webrtc']}")
+    st.markdown(session["output_webrtc"])
     components.html(player.webrtc_html(session["output_webrtc"]), height=460)
+    st.markdown(session["output_hls"])
     st.caption("События для системы: GET /events?session_id=")

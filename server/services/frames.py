@@ -1,21 +1,27 @@
 # POST /frames: analyzer, render, SQLite, outstream.
 
 import logging
+import time
 
 import requests
 
+from contracts.metrics import Meter
 from contracts.schemas import DetectionResult, Event
 from core.config import ANALYZER_URL
 from services import outstream, render, store
 
 log = logging.getLogger("frames")
+_meter = Meter("server")
 last: dict[str, DetectionResult] = {}
 previews: dict[str, bytes] = {}
 _session = requests.Session()
 
 
 def accept(result: DetectionResult, preview: bytes) -> list[Event]:
+    accepted_at = time.time()
+    _meter.add("detector->server", (accepted_at - result.timestamp) * 1000)
     last[result.session_id] = result
+    started = time.perf_counter()
     try:
         response = _session.post(
             f"{ANALYZER_URL}/frames",
@@ -27,13 +33,16 @@ def accept(result: DetectionResult, preview: bytes) -> list[Event]:
     except requests.RequestException:
         log.exception("Анализатор не ответил")
         events = []
+    _meter.add("analyzer_http", (time.perf_counter() - started) * 1000)
 
+    started = time.perf_counter()
     store.add_events(events)
     if preview:
         recent = store.list_events(result.session_id, since=result.timestamp - 3)
         picture = render.compose(preview, result, recent)
         previews[result.session_id] = picture
         outstream.push(result.session_id, picture)
+    _meter.add("store+render+push", (time.perf_counter() - started) * 1000)
     return events
 
 

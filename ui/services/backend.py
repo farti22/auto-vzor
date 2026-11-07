@@ -7,7 +7,10 @@ from core.config import SERVER_URL
 
 class Backend:
     def models(self) -> list[str]:
-        return requests.get(f"{SERVER_URL}/models", timeout=5).json()
+        try:
+            return requests.get(f"{SERVER_URL}/models", timeout=5).json()
+        except requests.RequestException:
+            return []
 
     def register(self, source: str, video: str = "", rtsp_url: str = "", model: str = "") -> dict | str:
         response = requests.post(
@@ -22,8 +25,12 @@ class Backend:
         except ValueError:
             return response.text
 
-    def sessions(self) -> list[dict]:
-        return requests.get(f"{SERVER_URL}/sessions", timeout=5).json()
+    def sessions(self, active: bool = True) -> list[dict]:
+        return requests.get(
+            f"{SERVER_URL}/sessions",
+            params={"active": active},
+            timeout=5,
+        ).json()
 
     def session(self, session_id: str) -> dict | None:
         response = requests.get(f"{SERVER_URL}/sessions/{session_id}", timeout=5)
@@ -38,3 +45,24 @@ class Backend:
 
     def detections(self, session_id: str):
         return requests.get(f"{SERVER_URL}/sessions/{session_id}/detections", timeout=5)
+
+    def settings(self) -> list[dict]:
+        return requests.get(f"{SERVER_URL}/settings", timeout=5).json()
+
+    def save_settings(self, payload: dict) -> list[dict] | str:
+        response = requests.put(f"{SERVER_URL}/settings", json=payload, timeout=5)
+        if response.ok:
+            return response.json()
+        try:
+            return str(response.json().get("detail", response.text))
+        except ValueError:
+            return response.text
+
+    def reset_settings(self, keys: list[str] | None = None) -> list[dict] | str:
+        response = requests.post(f"{SERVER_URL}/settings/reset", json={"keys": keys}, timeout=5)
+        if response.ok:
+            return response.json()
+        try:
+            return str(response.json().get("detail", response.text))
+        except ValueError:
+            return response.text

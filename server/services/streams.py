@@ -7,9 +7,15 @@ import time
 import requests
 
 from contracts.schemas import RegisterStream, Session
-from services import detector_client, store
+from services import detector_client, frames, outstream, store
 
 log = logging.getLogger("streams")
+
+# Активный поток считаем оборванным после.
+STALE_S = 15
+# Файл начинает играть после черной заглушки: успевают открыться WebRTC и прогреться detector.
+FILE_START_DELAY_S = 7
+_pending: set[str] = set()
 
 
 def register(stream: RegisterStream) -> Session:
@@ -18,6 +24,8 @@ def register(stream: RegisterStream) -> Session:
     if stream.source == "stream" and not stream.rtsp_url:
         raise RuntimeError("Нужен RTSP URL")
 
+    _close_broken_duplicate(stream)
+
     models = detector_client.models()
     model = stream.model or (models[0] if models else "")
     if not model:
@@ -25,12 +33,78 @@ def register(stream: RegisterStream) -> Session:
 
     session = store.add_session(stream, model)
     try:
-        detector_client.start(session.session_id, stream, model)
+        if stream.source == "file":
+            _schedule_file_start(session, stream, model)
+        else:
+            detector_client.start(session.session_id, stream, model)
     except requests.HTTPError as exc:
         store.delete_session(session.session_id)
         detail = exc.response.text if exc.response is not None else str(exc)
         raise RuntimeError(detail) from exc
     return session
+
+
+def stop_session(session_id: str, *, delete: bool = False) -> bool:
+    """Закрыть сессию и освободить ресурсы. Вернуть False, если её нет."""
+    if delete:
+        existed = store.delete_session(session_id)
+    else:
+        existed = store.get_session(session_id) is not None
+        if existed:
+            store.mark_done(session_id)
+    if not existed:
+        return False
+    try:
+        detector_client.stop(session_id)
+    except requests.RequestException:
+        log.warning("детектор не остановил воркер %s", session_id[:8])
+    outstream.stop(session_id)
+    return True
+
+
+def _schedule_file_start(session: Session, stream: RegisterStream, model: str) -> None:
+    outstream.standby(session.session_id)
+    _pending.add(session.session_id)
+    threading.Thread(
+        target=_start_after_delay,
+        args=(session, stream, model),
+        daemon=True,
+    ).start()
+
+
+def _start_after_delay(session: Session, stream: RegisterStream, model: str) -> None:
+    try:
+        time.sleep(FILE_START_DELAY_S)
+        current = store.get_session(session.session_id)
+        if current is None or current.finished_at:
+            return  # сессию удалили, пока шла заглушка
+        try:
+            detector_client.start(session.session_id, stream, model)
+        except requests.HTTPError as exc:
+            log.error("файл %s не стартовал: %s", session.session_id[:8], exc)
+            stop_session(session.session_id)
+    finally:
+        _pending.discard(session.session_id)
+
+
+def _close_broken_duplicate(stream: RegisterStream) -> None:
+    """Один источник — одна сессия. Живой дубликат — отказ; оборванный — закрыть."""
+    for session in store.list_sessions(active_only=True):
+        same_source = (
+            bool(stream.video) and session.video == stream.video
+        ) or (
+            bool(stream.rtsp_url) and session.rtsp_url == stream.rtsp_url
+        )
+        if not same_source:
+            continue
+        last = frames.last_result(session.session_id)
+        alive = last is not None and time.time() - last.timestamp < STALE_S
+        if alive:
+            raise RuntimeError(
+                f"Источник уже зарегистрирован (сессия {session.session_id[:8]})"
+            )
+        log.info("сессия %s оборвана: закрываем перед повторной регистрацией", session.session_id[:8])
+        stop_session(session.session_id)
 
 
 def reconcile_sessions() -> None:
@@ -48,9 +122,8 @@ def _reconcile_loop() -> None:
             active = {s.session_id: s for s in store.list_sessions(active_only=True)}
             running = set(detector_client.running())
             for session_id, session in active.items():
-                if session_id in running:
+                if session_id in running or session_id in _pending:
                     continue
-                log.info("оживляем сессию %s", session_id[:8])
                 stream = RegisterStream(
                     source=session.source,
                     video=session.video,
@@ -58,12 +131,17 @@ def _reconcile_loop() -> None:
                     car_id=session.car_id,
                     model=session.model,
                 )
+                if session.source == "file":
+                    log.info("восстанавливаем заглушку файла %s", session_id[:8])
+                    _schedule_file_start(session, stream, session.model)
+                    continue
+                log.info("оживляем сессию %s", session_id[:8])
                 try:
                     detector_client.start(session_id, stream, session.model)
                 except requests.HTTPError as exc:
                     # 4xx (модель/видео пропали) само не починится
                     log.error("сессия %s не оживилась: %s", session_id[:8], exc)
-                    store.mark_done(session_id)
+                    stop_session(session_id)
             for session_id in running - set(active):
                 log.info("останавливаем лишний воркер %s", session_id[:8])
                 detector_client.stop(session_id)

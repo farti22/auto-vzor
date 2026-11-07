@@ -22,7 +22,7 @@ def start(session: StartSession) -> DetectionResult:
     )
     state.results[session.session_id] = result
     try:
-        yolo.load(session.model)
+        yolo.warmup(session.model)
     except Exception as exc:
         raise ModelLoadError(str(exc)) from exc
     worker.start(session)

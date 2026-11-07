@@ -10,10 +10,12 @@ import cv2
 
 os.environ.setdefault("OPENCV_FFMPEG_CAPTURE_OPTIONS", "rtsp_transport;tcp")
 
+from contracts.metrics import Meter
 from contracts.schemas import StartSession
 from services import catalog, pipeline, server_client, state, tracker
 
 log = logging.getLogger("worker")
+_meter = Meter("detector")
 _threads: dict[str, threading.Thread] = {}
 _stop: dict[str, threading.Event] = {}
 
@@ -86,9 +88,13 @@ def _run(session: StartSession) -> None:
                 time.sleep(0.03)
                 continue
             frame_id += 1
+            started = time.perf_counter()
             result = pipeline.detect(session, frame, frame_id, tracks)
+            _meter.add("yolo+tracker", (time.perf_counter() - started) * 1000)
             state.results[session.session_id] = result
+            started = time.perf_counter()
             server_client.send(result, _jpeg(frame))
+            _meter.add("send_to_server", (time.perf_counter() - started) * 1000)
             time.sleep(0.03)
     finally:
         reader.join(timeout=5)

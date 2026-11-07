@@ -11,14 +11,15 @@ actor "Экран водителя" as Driver
 == Регистрация потока ==
 Client -> Server: POST /streams (файл или RTSP, модель)
 Server -> Server: session_id (uuid) → SQLite\npublic URLs ({id}_out)
-Server -> Det: POST /sessions (StartSession)
+Server -> MTX: черная заглушка {id}_out (файл)
+Server -> Det: POST /sessions (RTSP сразу, файл после константы задержки)
 Det -> Det: проверка модели/видео, загрузка YOLO (прогрев)
 Det --> Server: 200, старт worker-а
 Server --> Client: Session (session_id, output_hls, output_webrtc)
 
-== Обработка кадра (цикл, ~10-15 fps) ==
+== Обработка кадра (цикл) ==
 Det -> Det: читатель: свежий кадр\n(дроп накопленного, темп источника)
-Det -> Det: YOLO predict (imgsz=640)\nIoU-трекер, re-ID потерянных
+Det -> Det: YOLO predict (imgsz из настроек)\nIoU-трекер, re-ID потерянных
 Det -> Server: POST /frames (JSON DetectionResult + JPEG)
 Server -> Server: кэш последнего кадра
 Server -> Ana: POST /frames (DetectionResult)
@@ -26,7 +27,7 @@ Ana -> Ana: история высот рамки → scale TTC (Theil–Sen)\nin
 Ana --> Server: [Event] (при повышении уровня)
 Server -> Server: события → SQLite\nPIL: рамки + баннеры (цвет/emoji по уровню)
 Server -> MTX: ffmpeg: JPEG-пайп → H.264 → RTSP {id}_out
-MTX --> Driver: WebRTC (~0.3-0.5 с)\nHLS (~2-4 с)
+MTX --> Driver: WebRTC
 
 == События для бортовой системы ==
 Driver -> Server: GET /events?session_id=&since=\n(опрос раз в 2 с, UI)

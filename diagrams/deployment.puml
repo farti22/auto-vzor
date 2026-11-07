@@ -6,7 +6,7 @@ node "Хост" {
   folder "models" as models
 
   node "Docker Compose" {
-    artifact "mediamtx :8554/:8888" as mtx
+    artifact "mediamtx :8554/:8888/:8889" as mtx
     artifact "server :8003" as server
     artifact "detector :8001" as detector
     artifact "analyzer :8002" as analyzer
@@ -20,7 +20,7 @@ data -down- ui
 models -down- detector
 
 ui --> server : HTTP API
-ui --> mtx : HLS {id}_out
+ui --> mtx : WebRTC {id}_out
 server --> detector : HTTP
 server --> analyzer : HTTP
 server --> mtx : RTSP {id}_out

@@ -4,15 +4,21 @@ import logging
 import subprocess
 import threading
 import time
+from io import BytesIO
 
+from PIL import Image
+
+from contracts.metrics import Meter
 from core.config import MEDIAMTX_RTSP
 from services.outputs import publish_url
 
 log = logging.getLogger("outstream")
+_meter = Meter("outstream")
 FPS = 10
 _TICK = 1.0 / FPS
 
-_latest: dict[str, bytes] = {}
+# session_id -> (jpeg, ts момента accept на server)
+_latest: dict[str, tuple[bytes, float]] = {}
 _stopped: set[str] = set()
 _lock = threading.Lock()
 _writers: dict[str, threading.Thread] = {}
@@ -25,7 +31,7 @@ def push(session_id: str, jpeg: bytes) -> None:
     with _lock:
         if session_id in _stopped:
             return
-        _latest[session_id] = jpeg
+        _latest[session_id] = (jpeg, time.time())
     _ensure_writer(session_id)
 
 
@@ -41,6 +47,14 @@ def stop(session_id: str) -> None:
             pass
         proc.terminate()
     log.info("выходной поток %s остановлен", session_id)
+
+
+def standby(session_id: str) -> None:
+    """Чёрный кадр-заглушка: выходной поток уже опубликован, файл стартует позже."""
+    image = Image.new("RGB", (1280, 720), (0, 0, 0))
+    buf = BytesIO()
+    image.save(buf, format="JPEG", quality=70)
+    push(session_id, buf.getvalue())
 
 
 def _ensure_writer(session_id: str) -> None:
@@ -99,15 +113,16 @@ def _spawn(session_id: str) -> subprocess.Popen:
 def _write_loop(session_id: str) -> None:
     proc: subprocess.Popen | None = None
     last: bytes | None = None
+    last_ts = 0.0
     warm = 0
     try:
         while True:
             with _lock:
                 if session_id in _stopped:
                     break
-                jpeg = _latest.get(session_id)
-            if jpeg is not None:
-                last = jpeg
+                frame = _latest.get(session_id)
+            if frame is not None:
+                last = frame[0]
             if last is None:
                 time.sleep(_TICK)
                 continue
@@ -125,6 +140,10 @@ def _write_loop(session_id: str) -> None:
                     _procs.pop(session_id, None)
                 proc = None
                 continue
+
+            if frame is not None and frame[1] != last_ts:
+                last_ts = frame[1]
+                _meter.add("accept->ffmpeg", (time.time() - frame[1]) * 1000)
 
             if warm > 0:
                 warm -= 1
