@@ -18,12 +18,26 @@ def done(session_id: str) -> None:
         log.warning("server не принял завершение %s", session_id)
 
 
-def send(result: DetectionResult, preview: bytes) -> None:
+def export_metrics(service: str, points: list[dict]) -> None:
+    try:
+        requests.post(
+            f"{SERVER_URL}/metrics",
+            json={"service": service, "points": points},
+            timeout=3,
+        )
+    except requests.RequestException:
+        log.warning("server не принял метрики %s", service)
+
+
+def send(result: DetectionResult, preview: bytes, twinlite: bytes | None = None) -> None:
+    files = [("preview", ("frame.jpg", preview, "image/jpeg"))]
+    if twinlite:
+        files.append(("twinlite", ("mask.png", twinlite, "image/png")))
     try:
         response = _session.post(
             f"{SERVER_URL}/frames",
             data={"result": result.model_dump_json()},
-            files={"preview": ("frame.jpg", preview, "image/jpeg")},
+            files=files,
             timeout=5,
         )
         response.raise_for_status()

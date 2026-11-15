@@ -12,10 +12,23 @@ class Backend:
         except requests.RequestException:
             return []
 
-    def register(self, source: str, video: str = "", rtsp_url: str = "", model: str = "") -> dict | str:
+    def register(
+        self,
+        source: str,
+        video: str = "",
+        rtsp_url: str = "",
+        model: str = "",
+        car_id: str = "",
+    ) -> dict | str:
         response = requests.post(
             f"{SERVER_URL}/streams",
-            json={"source": source, "video": video, "rtsp_url": rtsp_url, "model": model},
+            json={
+                "source": source,
+                "video": video,
+                "rtsp_url": rtsp_url,
+                "model": model,
+                "car_id": car_id.strip(),
+            },
             timeout=30,
         )
         if response.ok:
@@ -45,6 +58,16 @@ class Backend:
 
     def detections(self, session_id: str):
         return requests.get(f"{SERVER_URL}/sessions/{session_id}/detections", timeout=5)
+
+    def metrics(self, minutes: int = 10) -> dict:
+        try:
+            return requests.get(
+                f"{SERVER_URL}/metrics",
+                params={"minutes": minutes},
+                timeout=5,
+            ).json()
+        except requests.RequestException:
+            return {"edges": [], "stages": []}
 
     def settings(self) -> list[dict]:
         return requests.get(f"{SERVER_URL}/settings", timeout=5).json()

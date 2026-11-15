@@ -1,36 +1,193 @@
-# Трапеция полосы. Одна геометрия у анализатора и у DEBUG-рисунка на server.
+# Своя полоса: левый и правый край на сетке по высоте.
+# Риск точки: её ход относительно полосы: вдоль края или в область.
 
-HORIZON = 0.5
-HALF_TOP = 0.22
-HALF_BOTTOM = 0.35
+import math
 
-
-def corridor_polygon(frame_w: float, frame_h: float) -> list[tuple[float, float]]:
-    """Углы трапеции: верх-лево, верх-право, низ-право, низ-лево."""
-    y_top = frame_h * HORIZON
-    center = frame_w / 2
-    top = HALF_TOP * frame_w
-    bottom = HALF_BOTTOM * frame_w
-    return [
-        (center - top, y_top),
-        (center + top, y_top),
-        (center + bottom, frame_h),
-        (center - bottom, frame_h),
-    ]
+from pydantic import BaseModel
 
 
-def in_path(bbox: tuple[float, float, float, float], frame_w: float, frame_h: float) -> bool:
-    """Нижняя центральная точка рамки внутри трапеции.
+class Lane(BaseModel):
+    """Края своей полосы на равномерной сетке по высоте. Координаты: доли кадра, 0..1.
 
-    Коридор сужается к горизонту: на середине кадра полуширина HALF_TOP,
-    у нижнего края HALF_BOTTOM. Объект выше горизонта считается не «на земле».
+    top: дальний край, bottom ближе к капоту. left[i] и right[i] лежат на одной высоте.
     """
-    if frame_w <= 0 or frame_h <= 0:
+
+    top: float
+    bottom: float
+    left: list[float]
+    right: list[float]
+
+
+class PointRisk(BaseModel):
+    """Ход низа рамки относительно полосы.
+
+    dx, dy: сдвиг за окно кадров относительно своей границы, доли кадра, y вниз.
+    Вдоль границы обгон, к границе сближение.
+    degrees: 0 вдоль границы, 90 в неё.
+    risk: доля хода к границе, 0..1.
+    hits: точка уже в полосе, либо зазор до границы сократился и она уже близко.
+    """
+
+    dx: float
+    dy: float
+    degrees: float
+    risk: float
+    hits: bool
+
+
+def in_lane(
+    bbox: tuple[float, float, float, float],
+    frame_w: float,
+    frame_h: float,
+    lane: Lane | None,
+) -> bool:
+    """Низ рамки по центру между левым и правым краем полосы."""
+    if lane is None or frame_w <= 0 or frame_h <= 0 or len(lane.left) < 2:
         return False
-    x1, _, x2, y2 = bbox
-    if y2 < frame_h * HORIZON:
+    x = (bbox[0] + bbox[2]) / 2 / frame_w
+    y = bbox[3] / frame_h
+    span = lane.bottom - lane.top
+    if span <= 0 or y < lane.top or y > lane.bottom:
         return False
-    span = frame_h * HORIZON
-    t = min(1.0, (y2 - frame_h * HORIZON) / span)
-    half_w = (HALF_TOP + (HALF_BOTTOM - HALF_TOP) * t) * frame_w
-    return abs((x1 + x2) / 2 - frame_w / 2) <= half_w
+    left, right = _edges(lane, y)
+    return left <= x <= right
+
+
+# Ближе этого зазора сближение с границей уже считается попаданием. Доли кадра.
+_RAY = 0.5
+# Мельче этого зазор за окно это шум рамки, не сближение.
+_CLOSE = 0.012
+
+
+def boundary_point(lane: Lane | None, x: float, y: float) -> tuple[float, float] | None:
+    """Точка на границе полосы, к которой относится (x, y). Доли кадра."""
+    frame = _frame(lane, x, y)
+    if frame is None or lane is None:
+        return None
+    gap, _, side, _, outward = frame
+    px = x - gap * outward[0]
+    py = y - gap * outward[1]
+    if side == "front":
+        return min(max(px, lane.left[0]), lane.right[0]), lane.top
+    py = min(max(py, lane.top), lane.bottom)
+    return _edge_x(lane, py, side), py
+
+
+def lane_pose(lane: Lane | None, x: float, y: float) -> tuple[float, float, str] | None:
+    """Зазор до своей границы, положение вдоль неё и какая это граница.
+
+    Зазор > 0 снаружи. Вдоль боковой границы растёт к капоту.
+    """
+    frame = _frame(lane, x, y)
+    if frame is None:
+        return None
+    return frame[0], frame[1], frame[2]
+
+
+def pose_risk(
+    lane: Lane | None, x: float, y: float, d_gap: float, d_along: float
+) -> PointRisk | None:
+    """Стрелка: ход относительно границы. Риск только если зазор до неё сократился."""
+    frame = _frame(lane, x, y)
+    if frame is None:
+        return None
+    gap, _, side, tangent, outward = frame
+    dx, dy, along_step = _step(side, tangent, outward, d_gap, d_along)
+    inside = in_lane((x, y, x, y), 1.0, 1.0, lane)
+    speed = math.hypot(dx, dy)
+    if speed < 1e-4:
+        return PointRisk(dx=0.0, dy=0.0, degrees=0.0, risk=0.0, hits=inside)
+    approach = _approach(gap, d_gap)
+    if approach < _CLOSE:
+        approach = 0.0
+    return PointRisk(
+        dx=dx,
+        dy=dy,
+        degrees=math.degrees(math.atan2(approach, abs(along_step))),
+        risk=min(1.0, approach / speed),
+        hits=inside or (approach > 0.0 and abs(gap) <= _RAY),
+    )
+
+
+def _approach(gap: float, d_gap: float) -> float:
+    """Насколько зазор до границы сократился. Пересечение границы тоже сближение."""
+    before = gap - d_gap
+    if before * gap < 0.0:
+        return abs(d_gap)
+    return max(0.0, abs(before) - abs(gap))
+
+
+def _step(
+    side: str,
+    tangent: tuple[float, float],
+    outward: tuple[float, float],
+    d_gap: float,
+    d_along: float,
+) -> tuple[float, float, float]:
+    if side == "front":
+        along_step = d_along
+    else:
+        along_step = d_along / tangent[1]
+    return (
+        along_step * tangent[0] + d_gap * outward[0],
+        along_step * tangent[1] + d_gap * outward[1],
+        along_step,
+    )
+
+
+def _frame(
+    lane: Lane | None, x: float, y: float
+) -> tuple[float, float, str, tuple[float, float], tuple[float, float]] | None:
+    """gap, along, сторона, касательная вдоль границы, нормаль наружу."""
+    if lane is None or len(lane.left) < 2 or lane.bottom <= lane.top:
+        return None
+    side = _side(lane, x, y)
+    if side == "front":
+        return lane.top - y, x, side, (1.0, 0.0), (0.0, -1.0)
+    y_on = min(max(y, lane.top), lane.bottom)
+    tangent = _tangent(lane, y_on, side)
+    outward = _outward(tangent, side)
+    edge = _edge_x(lane, y_on, side)
+    gap = (x - edge) * outward[0] + (y - y_on) * outward[1]
+    return gap, y, side, tangent, outward
+
+
+def _side(lane: Lane, x: float, y: float) -> str:
+    if y < lane.top and lane.left[0] <= x <= lane.right[0]:
+        return "front"
+    y_on = min(max(y, lane.top), lane.bottom)
+    left, right = _edges(lane, y_on)
+    return "left" if x <= (left + right) / 2 else "right"
+
+
+def _tangent(lane: Lane, y: float, side: str) -> tuple[float, float]:
+    span = lane.bottom - lane.top
+    y0 = max(lane.top, y - span * 0.2)
+    y1 = min(lane.bottom, y + span * 0.2)
+    if y1 - y0 < 1e-4:
+        y0, y1 = lane.top, lane.bottom
+    tx = _edge_x(lane, y1, side) - _edge_x(lane, y0, side)
+    ty = y1 - y0
+    norm = math.hypot(tx, ty) or 1.0
+    return tx / norm, ty / norm
+
+
+def _outward(tangent: tuple[float, float], side: str) -> tuple[float, float]:
+    # Вправо от хода к капоту. У левой границы наружу смотрит в противоположную сторону.
+    right = (tangent[1], -tangent[0])
+    return right if side == "right" else (-right[0], -right[1])
+
+
+def _edge_x(lane: Lane, y: float, side: str) -> float:
+    left, right = _edges(lane, y)
+    return left if side == "left" else right
+
+
+def _edges(lane: Lane, y: float) -> tuple[float, float]:
+    span = lane.bottom - lane.top
+    t = (y - lane.top) / span * (len(lane.left) - 1)
+    index = min(max(int(t), 0), len(lane.left) - 2)
+    frac = min(max(t - index, 0.0), 1.0)
+    left = lane.left[index] + (lane.left[index + 1] - lane.left[index]) * frac
+    right = lane.right[index] + (lane.right[index + 1] - lane.right[index]) * frac
+    return left, right

@@ -5,6 +5,9 @@
 
 from core.settings import cfg
 
+# История должна покрыть хотя бы этот интервал, иначе наклон шумный.
+_MIN_SPAN = 0.3
+
 
 def theil_sen_slope(xs: list[float], ys: list[float]) -> float | None:
     """Медиана попарных наклонов; None, если точек < 2 или все x совпадают."""
@@ -39,7 +42,7 @@ def scale_ttc(
     if min_samples is None:
         min_samples = cfg.get("analyzer.ttc.min_samples")
     if min_span is None:
-        min_span = cfg.get("analyzer.ttc.min_span")
+        min_span = _MIN_SPAN
     if max_ttc is None:
         max_ttc = cfg.get("analyzer.ttc.max_ttc")
     if grow_min is None:

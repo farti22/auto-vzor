@@ -1,4 +1,5 @@
 # Рамки и подписи на JPEG перед отправкой в HLS.
+# Что рисовать, решают настройки debug.* (см. contracts/settings.py).
 
 from functools import lru_cache
 from io import BytesIO
@@ -6,9 +7,8 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
 
-from contracts.corridor import corridor_polygon, in_path
+from contracts.corridor import boundary_point, in_lane
 from contracts.schemas import CLASS_LABEL, DetectionResult, Event
-from core.config import DEBUG
 
 ICON_DIR = Path(__file__).resolve().parent.parent / "assets" / "icons"
 
@@ -45,47 +45,132 @@ def _icon(event_type: str) -> Image.Image | None:
     return Image.open(path).convert("RGBA")
 
 
-def _corridor_outline(draw: ImageDraw.ImageDraw, image: Image.Image) -> None:
-    polygon = corridor_polygon(image.width, image.height)
+def _corridor_outline(
+    draw: ImageDraw.ImageDraw,
+    image: Image.Image,
+    result: DetectionResult,
+) -> None:
+    lane = result.lane
+    if lane is None or len(lane.left) < 2:
+        return
+    span = lane.bottom - lane.top
+    count = len(lane.left)
+    ys = [lane.top + span * i / (count - 1) for i in range(count)]
+    polygon = [(lane.left[i] * image.width, ys[i] * image.height) for i in range(count)]
+    polygon += [
+        (lane.right[i] * image.width, ys[i] * image.height) for i in range(count - 1, -1, -1)
+    ]
     draw.line([*polygon, polygon[0]], fill=(255, 210, 0, 230), width=2)
 
 
 def _foot_points(draw: ImageDraw.ImageDraw, image: Image.Image, result: DetectionResult) -> None:
-    """Точка, по которой решается in_path: низ рамки по центру."""
+    """Точка, по которой решается in_lane: низ рамки по центру."""
     for detection in result.detections:
         box = (detection.bbox.x1, detection.bbox.y1, detection.bbox.x2, detection.bbox.y2)
         cx = (box[0] + box[2]) / 2
         foot = box[3]
-        color = (80, 220, 80, 255) if in_path(box, image.width, image.height) else (230, 50, 50, 255)
+        color = (
+            (80, 220, 80, 255)
+            if in_lane(box, image.width, image.height, result.lane)
+            else (230, 50, 50, 255)
+        )
         radius = 5
         draw.ellipse((cx - radius, foot - radius, cx + radius, foot + radius), fill=color)
 
 
-def compose(preview: bytes, result: DetectionResult, events: list[Event]) -> bytes:
+def _risk_color(risk: float) -> tuple[int, int, int, int]:
+    """0: зелёный, проезд вдоль; 1: красный, вектор в нас."""
+    t = min(1.0, max(0.0, risk))
+    return (
+        int(80 + (230 - 80) * t),
+        int(200 + (50 - 200) * t),
+        int(80 + (50 - 80) * t),
+        255,
+    )
+
+
+def _risk_lines(
+    draw: ImageDraw.ImageDraw,
+    image: Image.Image,
+    result: DetectionResult,
+    font: ImageFont.ImageFont,
+) -> None:
+    """Отрезок от низа рамки до границы полосы. Цвет показывает, сближается точка или нет."""
+    lane = result.lane
+    if lane is None or image.width <= 0 or image.height <= 0:
+        return
+    for detection in result.detections:
+        x = (detection.bbox.x1 + detection.bbox.x2) / 2
+        y = detection.bbox.y2
+        end = boundary_point(lane, x / image.width, y / image.height)
+        if end is None:
+            continue
+        x2, y2 = end[0] * image.width, end[1] * image.height
+        if abs(x2 - x) + abs(y2 - y) < 2:
+            continue
+        level = detection.risk.risk if detection.risk is not None else 0.0
+        color = _risk_color(level)
+        draw.line((x, y, x2, y2), fill=color, width=3)
+        radius = 4
+        draw.ellipse((x2 - radius, y2 - radius, x2 + radius, y2 + radius), fill=color)
+        if detection.risk is None:
+            continue
+        label = f"{detection.risk.degrees:.0f}°"
+        label_x = x2 + 6 if x2 >= x else x2 - 28
+        draw.text((min(max(2, label_x), image.width - 36), max(2, y2 - 8)), label, fill=color, font=font)
+
+
+def _blend_twinlite(image: Image.Image, payload: bytes) -> Image.Image:
+    """Сырая маска TwinLiteNet+ (BGRA PNG) поверх кадра, полупрозрачная."""
+    mask = Image.open(BytesIO(payload)).convert("RGBA")
+    if mask.size != image.size:
+        mask = mask.resize(image.size, Image.BILINEAR)
+    return Image.alpha_composite(image, mask)
+
+
+def compose(
+    preview: bytes,
+    result: DetectionResult,
+    events: list[Event],
+    *,
+    show_boxes: bool = True,
+    show_lane: bool = False,
+    show_twinlite: bool = False,
+    show_risk: bool = False,
+    twinlite_img: bytes | None = None,
+) -> bytes:
     image = Image.open(BytesIO(preview)).convert("RGBA")
+    if show_twinlite and twinlite_img:
+        image = _blend_twinlite(image, twinlite_img)
     draw = ImageDraw.Draw(image)
     label_font = _font(15)
     event_font = _font(17)
     debug_font = _font(12)
-    if DEBUG:
-        _corridor_outline(draw, image)
+    if show_lane:
+        _corridor_outline(draw, image, result)
+        if not result.corridor_ready:
+            hint = "Ищем свою полосу..."
+            draw.text((12, 12), hint, fill=(255, 180, 60), font=debug_font)
 
-    for detection in result.detections:
-        color = COLORS.get(detection.cls, (200, 200, 200))
-        box = (detection.bbox.x1, detection.bbox.y1, detection.bbox.x2, detection.bbox.y2)
-        draw.rectangle(box, outline=color, width=3)
-        caption = f"{CLASS_LABEL.get(detection.cls, detection.cls)} #{detection.track_id}"
-        tw, th = _text_size(draw, caption, label_font)
-        pad = 4
-        label_top = max(0, box[1] - th - pad * 2)
-        draw.rectangle(
-            (box[0], label_top, box[0] + tw + pad * 2, label_top + th + pad * 2),
-            fill=color,
-        )
-        draw.text((box[0] + pad, label_top + pad), caption, fill=(0, 0, 0), font=label_font)
+    if show_boxes:
+        for detection in result.detections:
+            color = COLORS.get(detection.cls, (200, 200, 200))
+            box = (detection.bbox.x1, detection.bbox.y1, detection.bbox.x2, detection.bbox.y2)
+            draw.rectangle(box, outline=color, width=3)
+            caption = f"{CLASS_LABEL.get(detection.cls, detection.cls)} #{detection.track_id}"
+            tw, th = _text_size(draw, caption, label_font)
+            pad = 4
+            label_top = max(0, box[1] - th - pad * 2)
+            draw.rectangle(
+                (box[0], label_top, box[0] + tw + pad * 2, label_top + th + pad * 2),
+                fill=color,
+            )
+            draw.text((box[0] + pad, label_top + pad), caption, fill=(0, 0, 0), font=label_font)
 
-    if DEBUG:
+    if show_lane:
         _foot_points(draw, image, result)
+    if show_risk:
+        _risk_lines(draw, image, result, debug_font)
 
     # Уведомления снизу по центру: полупрозрачный баннер, значок + текст + debug-строка.
     overlay = Image.new("RGBA", image.size, (0, 0, 0, 0))

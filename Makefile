@@ -1,4 +1,4 @@
-# Управление системой. CPU по умолчанию, GPU — отдельной командой с суффиксом -gpu.
+# Управление системой. CPU по умолчанию, GPU отдельной командой с суффиксом -gpu.
 #   make build && make start      # CPU
 #   make build-gpu && make start-gpu   # детектор с CUDA (нужны nvidia-smi
 #                                      # и nvidia-container-toolkit на хосте)
@@ -16,14 +16,14 @@ build: ## Собрать образы (CPU)
 	$(COMPOSE) build
 
 build-gpu: ## Собрать образы (детектор с CUDA)
-	@command -v nvidia-smi >/dev/null || { echo "nvidia-smi не найден — GPU-сборка невозможна"; exit 1; }
+	@command -v nvidia-smi >/dev/null || { echo "nvidia-smi не найден, GPU-сборка невозможна"; exit 1; }
 	$(COMPOSE_GPU) build
 
 start: ## Поднять систему (CPU)
 	$(COMPOSE) up -d --build
 
 start-gpu: ## Поднять систему (детектор с CUDA)
-	@command -v nvidia-smi >/dev/null || { echo "nvidia-smi не найден — GPU-запуск невозможен"; exit 1; }
+	@command -v nvidia-smi >/dev/null || { echo "nvidia-smi не найден, GPU-запуск невозможен"; exit 1; }
 	$(COMPOSE_GPU) up -d --build
 
 stop: ## Остановить систему

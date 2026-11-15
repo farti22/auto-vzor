@@ -1,9 +1,11 @@
 # Сессии и события в SQLite (пока, мб постгря потом).
 
+import json
 import sqlite3
 import time
 from uuid import uuid4
 
+from contracts.metrics import BUCKETS, quantile
 from contracts.schemas import Event, RegisterStream, Session
 from contracts.settings import PARAMS, PARAM_BY_KEY, TYPE_NAMES, read_values, validate_update
 from core.config import DB_PATH
@@ -27,6 +29,10 @@ def _connect() -> sqlite3.Connection:
 
 def init() -> None:
     with _connect() as conn:
+        columns = {row[1] for row in conn.execute("PRAGMA table_info(metrics)")}
+        if columns and "counts" not in columns:
+            conn.execute("DROP TABLE metrics")
+        conn.execute("DROP TABLE IF EXISTS metric_samples")
         conn.executescript(
             """
             CREATE TABLE IF NOT EXISTS sessions (
@@ -53,6 +59,17 @@ def init() -> None:
                 value TEXT NOT NULL,
                 updated_at REAL
             );
+            CREATE TABLE IF NOT EXISTS metrics (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                service TEXT NOT NULL,
+                point TEXT NOT NULL,
+                ts REAL NOT NULL,
+                n INTEGER NOT NULL,
+                sum REAL NOT NULL,
+                max REAL NOT NULL,
+                counts TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_metrics_ts ON metrics (ts);
             """
         )
 
@@ -171,6 +188,7 @@ def settings_items() -> list[dict]:
             "type": TYPE_NAMES[param.type],
             "min": param.min,
             "max": param.max,
+            "group": param.group,
             "default": param.default,
             "current": values[param.key],
         }
@@ -179,7 +197,7 @@ def settings_items() -> list[dict]:
 
 
 def save_settings(payload: dict) -> None:
-    """Валидирует и сохраняет значения настроек. ValueError — отклонить запрос."""
+    """Валидирует и сохраняет значения настроек. ValueError: отклонить запрос."""
     values = validate_update(payload)
     now = time.time()
     with _connect() as conn:
@@ -193,7 +211,7 @@ def save_settings(payload: dict) -> None:
 
 
 def reset_settings(keys: list[str] | None = None) -> None:
-    """Откат к дефолтам: без keys чистит все перекрытия, с keys — только их."""
+    """Откат к дефолтам: без keys чистит все перекрытия, с keys только их."""
     with _connect() as conn:
         if keys is None:
             conn.execute("DELETE FROM settings")
@@ -202,3 +220,78 @@ def reset_settings(keys: list[str] | None = None) -> None:
             if unknown:
                 raise ValueError(f"неизвестные ключи: {', '.join(unknown)}")
             conn.executemany("DELETE FROM settings WHERE key = ?", [(key,) for key in keys])
+
+
+METRICS_TTL_S = 24 * 3600
+
+
+def add_metrics(service: str, points: list[dict]) -> None:
+    """Окна гистограмм одним пакетом. Записи старше суток стираем."""
+    if not points:
+        return
+    now = time.time()
+    with _connect() as conn:
+        conn.executemany(
+            """
+            INSERT INTO metrics (service, point, ts, n, sum, max, counts)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            """,
+            [
+                (service, item["point"], now, item["n"], item["sum"], item["max"], json.dumps(item["counts"]))
+                for item in points
+            ],
+        )
+        conn.execute("DELETE FROM metrics WHERE ts < ?", (now - METRICS_TTL_S,))
+
+
+def export_metrics(service: str, points: list[dict]) -> None:
+    """Exporter для Meter-ов самого server: сразу в SQLite, без HTTP."""
+    add_metrics(service, points)
+
+
+def list_metrics(minutes: int = 10) -> dict:
+    """Сумма корзин за последние minutes минут: среднее, перцентили и доли корзин."""
+    since = time.time() - minutes * 60
+    width = len(BUCKETS) + 1
+    with _connect() as conn:
+        rows = conn.execute(
+            """
+            SELECT service, point, n, sum, max, counts
+            FROM metrics
+            WHERE ts >= ?
+            """,
+            (since,),
+        ).fetchall()
+    folded: dict[tuple[str, str], dict] = {}
+    for row in rows:
+        key = (row["service"], row["point"])
+        slot = folded.get(key)
+        counts = json.loads(row["counts"])
+        if slot is None:
+            folded[key] = {
+                "n": row["n"],
+                "sum": row["sum"],
+                "max": row["max"],
+                "counts": counts + [0] * (width - len(counts)),
+            }
+            continue
+        slot["n"] += row["n"]
+        slot["sum"] += row["sum"]
+        slot["max"] = max(slot["max"], row["max"])
+        for index, count in enumerate(counts):
+            slot["counts"][index] += count
+    stages = [
+        {
+            "service": service,
+            "point": point,
+            "n": slot["n"],
+            "avg": slot["sum"] / slot["n"],
+            "p50": quantile(slot["counts"], 0.50),
+            "p95": quantile(slot["counts"], 0.95),
+            "max": slot["max"],
+            "counts": slot["counts"],
+        }
+        for (service, point), slot in folded.items()
+        if slot["n"]
+    ]
+    return {"edges": list(BUCKETS), "stages": stages}

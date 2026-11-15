@@ -6,6 +6,8 @@ import streamlit.components.v1 as components
 from core.config import VIDEO_SUFFIXES, VIDEOS_DIR
 from services.backend import Backend
 from utils import player
+from utils.corridor import corridor_banner
+from utils.session import session_label
 from utils.video import save_upload
 
 
@@ -17,6 +19,11 @@ def render(backend: Backend) -> None:
         st.warning("Модели ещё не подключены")
         return
     model = st.selectbox("Модель", models)
+    car_id = st.text_input(
+        "ID автомобиля",
+        placeholder="demo-1",
+        help="Метка машины: по ней в архиве фильтруются записи. Пусто: сессия без машины.",
+    )
     video = ""
     rtsp_url = ""
 
@@ -29,7 +36,13 @@ def render(backend: Backend) -> None:
         rtsp_url = st.text_input("RTSP URL", placeholder="rtsp://mediamtx:8554/phone")
 
     if st.button("Зарегистрировать"):
-        result = backend.register(source, video=video, rtsp_url=rtsp_url, model=model)
+        result = backend.register(
+            source,
+            video=video,
+            rtsp_url=rtsp_url,
+            model=model,
+            car_id=car_id,
+        )
         if isinstance(result, str):
             st.error(result)
         else:
@@ -43,15 +56,22 @@ def render(backend: Backend) -> None:
         return
 
     labels = {
-        item["session_id"]: f"{item['session_id'][:8]} · {item['source']} · {item['model']}"
+        item["session_id"]: session_label(item)
         for item in sessions
     }
     session_id = st.selectbox("Сессии", list(labels), format_func=lambda key: labels[key])
     chosen = next(item for item in sessions if item["session_id"] == session_id)
+    corridor_status(backend, session_id)
     st.code(chosen["output_hls"], language=None)
     st.code(chosen["output_webrtc"], language=None)
     components.html(player.webrtc_html(chosen["output_webrtc"]), height=460)
     live(backend, session_id)
+
+
+@st.fragment(run_every=2.0)
+def corridor_status(backend: Backend, session_id: str) -> None:
+    response = backend.detections(session_id)
+    corridor_banner(response.json() if response.ok else None)
 
 
 @st.fragment(run_every=2.0)

@@ -9,7 +9,22 @@ from fastapi.responses import FileResponse, Response
 
 from contracts.schemas import DetectionResult, Event, RegisterStream, Session
 from core.config import RECORDINGS_DIR, VIDEOS_DIR
+from pydantic import BaseModel
 from services import detector_client, frames, outstream, store, streams
+
+
+class _MetricPoint(BaseModel):
+    point: str
+    n: int
+    sum: float
+    max: float
+    counts: list[int]
+
+
+class _MetricsBody(BaseModel):
+    service: str
+    points: list[_MetricPoint]
+
 
 router = APIRouter()
 
@@ -44,12 +59,25 @@ def update_settings(payload: dict[str, Any]) -> list[dict]:
 
 @router.post("/settings/reset")
 def reset_settings(payload: dict[str, Any] = Body(default_factory=dict)) -> list[dict]:
-    """Откат к дефолтам. Без тела — всё; {"keys": [...]} — выбранные параметры."""
+    """Откат к дефолтам. Без тела сбрасывается всё; {"keys": [...]} сбрасывает выбранные параметры."""
     try:
         store.reset_settings(payload.get("keys"))
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
     return store.settings_items()
+
+
+@router.post("/metrics")
+def push_metrics(body: _MetricsBody) -> dict:
+    """Окна гистограмм от внешних сервисов (detector)."""
+    store.add_metrics(body.service, [item.model_dump() for item in body.points])
+    return {"status": "ok"}
+
+
+@router.get("/metrics")
+def metrics(minutes: int = 10) -> dict:
+    """Сумма корзин за последние minutes минут. Для графиков в UI."""
+    return store.list_metrics(minutes)
 
 
 @router.post("/streams", status_code=201)
@@ -121,11 +149,16 @@ def events(session_id: str, since: float = 0) -> list[Event]:
 
 
 @router.post("/frames")
-async def push_frame(result: str = Form(), preview: UploadFile | None = None) -> list[Event]:
-    """Кадр от детектора: JSON + preview JPEG."""
+async def push_frame(
+    result: str = Form(),
+    preview: UploadFile | None = None,
+    twinlite: UploadFile | None = None,
+) -> list[Event]:
+    """Кадр от детектора: JSON + preview JPEG + опциональная маска TwinLite."""
     parsed = DetectionResult.model_validate_json(result)
     image = await preview.read() if preview else b""
-    return await run_in_threadpool(frames.accept, parsed, image)
+    mask = await twinlite.read() if twinlite else b""
+    return await run_in_threadpool(frames.accept, parsed, image, mask)
 
 
 @router.post("/sessions/{session_id}/done")

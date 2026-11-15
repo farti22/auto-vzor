@@ -5,11 +5,15 @@
 # Потерянные треки живут MAX_LOST кадров: вернувшийся рядом с прежним местом
 # бокс (IoU >= REID_IOU к предсказанной позиции) получает старый id.
 
-from dataclasses import dataclass
+from collections import deque
+from dataclasses import dataclass, field
 
 MATCH_IOU = 0.3
 REID_IOU = 0.2
 MAX_LOST = 15
+# Ход точки копим по окну: один кадр это шум рамки, стрелка от него крутится.
+POSE_KEEP = 12
+POSE_MIN = 4
 
 
 @dataclass(eq=False)
@@ -18,6 +22,8 @@ class Track:
     bbox: tuple[float, float, float, float]
     prev: tuple[float, float, float, float] | None = None
     lost: int = 0  # кадров с момента последнего совпадения
+    pose: deque = field(default_factory=lambda: deque(maxlen=POSE_KEEP))
+    side: str = ""
 
     def predicted(self) -> tuple[float, float, float, float]:
         """Куда объект скорее всего сдвинулся: bbox + (bbox - prev)."""
@@ -37,8 +43,9 @@ class IoUTracker:
         self._tracks: list[Track] = []
 
     def update(self, boxes: list[tuple[float, float, float, float]]) -> list[int]:
+        """id в том же порядке, что и рамки."""
         assigned: list[Track] = []
-        ids: list[int] = []
+        linked: list[int] = []
         for box in boxes:
             # Сначала живые треки, потом недавно потерянные (re-ID).
             match = self._best(box, assigned, min_iou=MATCH_IOU, lost_ok=False)
@@ -48,11 +55,13 @@ class IoUTracker:
                 match = Track(self._next_id, box)
                 self._next_id += 1
             else:
+                if match.lost >= 4:
+                    match.pose.clear()
                 match.prev = match.bbox
                 match.bbox = box
                 match.lost = 0
             assigned.append(match)
-            ids.append(match.track_id)
+            linked.append(match.track_id)
 
         # Не совпавшие треки стареют и двигаются по инерции; слишком старые забываем.
         matched = set(assigned)
@@ -66,7 +75,24 @@ class IoUTracker:
                 alive.append(track)
         alive.extend(t for t in assigned if t not in self._tracks)
         self._tracks = alive
-        return ids
+        return linked
+
+    def note_pose(
+        self, track_id: int, gap: float, along: float, side: str
+    ) -> tuple[float, float] | None:
+        """Запомнить зазор до границы. Вернуть, насколько он и ход вдоль неё изменились."""
+        for track in self._tracks:
+            if track.track_id != track_id:
+                continue
+            if track.side != side:
+                track.pose.clear()
+                track.side = side
+            track.pose.append((gap, along))
+            if len(track.pose) < POSE_MIN:
+                return None
+            first = track.pose[0]
+            return gap - first[0], along - first[1]
+        return None
 
     def _best(
         self,

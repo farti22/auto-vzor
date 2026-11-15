@@ -27,6 +27,7 @@ def start(session_id: str, stream: RegisterStream, model: str) -> None:
         source=stream.source,
         video=stream.video,
         rtsp_url=stream.rtsp_url,
+        car_id=stream.car_id,
         model=model,
     )
     response = requests.post(

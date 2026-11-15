@@ -10,10 +10,11 @@ from PIL import Image
 
 from contracts.metrics import Meter
 from core.config import MEDIAMTX_RTSP
+from services import store
 from services.outputs import publish_url
 
 log = logging.getLogger("outstream")
-_meter = Meter("outstream")
+_meter = Meter("outstream", exporter=store.export_metrics)
 FPS = 10
 _TICK = 1.0 / FPS
 

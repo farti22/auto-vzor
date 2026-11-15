@@ -23,7 +23,7 @@ Det -> Det: YOLO predict (imgsz из настроек)\nIoU-трекер, re-ID 
 Det -> Server: POST /frames (JSON DetectionResult + JPEG)
 Server -> Server: кэш последнего кадра
 Server -> Ana: POST /frames (DetectionResult)
-Ana -> Ana: история высот рамки → scale TTC (Theil–Sen)\nin-path фильтр (коридор)\nмашина уровней риска (persist, гистерезис)\nsudden_appearance / hard_brake / drift
+Ana -> Ana: область, угол к границе, TTC, уведомления\n(схема: diagrams/algorithm.puml)
 Ana --> Server: [Event] (при повышении уровня)
 Server -> Server: события → SQLite\nPIL: рамки + баннеры (цвет/emoji по уровню)
 Server -> MTX: ffmpeg: JPEG-пайп → H.264 → RTSP {id}_out

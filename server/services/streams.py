@@ -88,7 +88,7 @@ def _start_after_delay(session: Session, stream: RegisterStream, model: str) -> 
 
 
 def _close_broken_duplicate(stream: RegisterStream) -> None:
-    """Один источник — одна сессия. Живой дубликат — отказ; оборванный — закрыть."""
+    """Один источник на одну сессию. Живой дубликат отклоняем, оборванный закрываем."""
     for session in store.list_sessions(active_only=True):
         same_source = (
             bool(stream.video) and session.video == stream.video

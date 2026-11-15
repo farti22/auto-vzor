@@ -4,6 +4,8 @@ from typing import Literal
 
 from pydantic import BaseModel
 
+from contracts.corridor import Lane, PointRisk
+
 ObjectClass = Literal["person", "vehicle", "obstacle"]
 EventType = Literal[
     "sudden_appearance",
@@ -36,6 +38,8 @@ class Detection(BaseModel):
     cls: ObjectClass
     conf: float
     bbox: BBox
+    # Вектор низа рамки. Пусто, пока нет предыдущего кадра или полосы.
+    risk: PointRisk | None = None
 
 
 class DetectionResult(BaseModel):
@@ -47,6 +51,9 @@ class DetectionResult(BaseModel):
     frame_w: float = 0
     frame_h: float = 0
     detections: list[Detection]
+    corridor_ready: bool = False
+    # Края своей полосы. Пусто, пока TwinLite ещё не увидел линии.
+    lane: Lane | None = None
 
 
 class StartSession(BaseModel):
@@ -55,6 +62,7 @@ class StartSession(BaseModel):
     source: Source = "file"
     video: str = ""
     rtsp_url: str = ""
+    car_id: str = ""
     model: str
 
 
