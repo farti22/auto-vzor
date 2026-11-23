@@ -117,7 +117,9 @@ def _risk_lines(
             continue
         label = f"{detection.risk.degrees:.0f}°"
         label_x = x2 + 6 if x2 >= x else x2 - 28
-        draw.text((min(max(2, label_x), image.width - 36), max(2, y2 - 8)), label, fill=color, font=font)
+        draw.text(
+            (min(max(2, label_x), image.width - 36), max(2, y2 - 8)), label, fill=color, font=font
+        )
 
 
 def _blend_twinlite(image: Image.Image, payload: bytes) -> Image.Image:

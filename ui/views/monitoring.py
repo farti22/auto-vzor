@@ -57,10 +57,12 @@ def stage_charts(backend: Backend) -> None:
         window = st.selectbox("Окно", list(_WINDOWS), index=2)
     payload = backend.metrics(minutes=_WINDOWS[window])
     edges = payload.get("edges") or []
-    by_name = {
-        f"{item['service']} · {item['point']}": item for item in payload.get("stages") or []
-    }
-    order = [f"{service} · {point}" for service, point in _PIPELINE_STAGES if f"{service} · {point}" in by_name]
+    by_name = {f"{item['service']} · {item['point']}": item for item in payload.get("stages") or []}
+    order = [
+        f"{service} · {point}"
+        for service, point in _PIPELINE_STAGES
+        if f"{service} · {point}" in by_name
+    ]
     if not order:
         st.caption("Метрик пока нет")
         return

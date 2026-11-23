@@ -15,7 +15,10 @@ log = logging.getLogger("streams")
 STALE_S = 15
 # Файл начинает играть после черной заглушки: успевают открыться WebRTC и прогреться detector.
 FILE_START_DELAY_S = 7
+# Сессия здесь, пока детектор ещё не запущен: заглушка или прогрев.
 _pending: set[str] = set()
+# session_id -> время ответа детектора. Кадра может ещё не быть.
+_armed: dict[str, float] = {}
 
 
 def register(stream: RegisterStream) -> Session:
@@ -36,8 +39,14 @@ def register(stream: RegisterStream) -> Session:
         if stream.source == "file":
             _schedule_file_start(session, stream, model)
         else:
-            detector_client.start(session.session_id, stream, model)
+            _pending.add(session.session_id)
+            try:
+                if not _launch(session, stream, model):
+                    raise RuntimeError("Сессия остановлена")
+            finally:
+                _pending.discard(session.session_id)
     except requests.HTTPError as exc:
+        _pending.discard(session.session_id)
         store.delete_session(session.session_id)
         detail = exc.response.text if exc.response is not None else str(exc)
         raise RuntimeError(detail) from exc
@@ -46,6 +55,8 @@ def register(stream: RegisterStream) -> Session:
 
 def stop_session(session_id: str, *, delete: bool = False) -> bool:
     """Закрыть сессию и освободить ресурсы. Вернуть False, если её нет."""
+    _pending.discard(session_id)
+    _armed.pop(session_id, None)
     if delete:
         existed = store.delete_session(session_id)
     else:
@@ -54,17 +65,43 @@ def stop_session(session_id: str, *, delete: bool = False) -> bool:
             store.mark_done(session_id)
     if not existed:
         return False
+    _stop_worker(session_id)
+    return True
+
+
+def _stop_worker(session_id: str) -> None:
     try:
         detector_client.stop(session_id)
     except requests.RequestException:
         log.warning("детектор не остановил воркер %s", session_id[:8])
     outstream.stop(session_id)
-    return True
+
+
+def _alive(session: Session) -> bool:
+    """Свежий кадр или старт, который ещё не прислал кадр."""
+    if session.session_id in _pending:
+        return True
+    last = frames.last_result(session.session_id)
+    if last is not None:
+        return time.time() - last.timestamp < STALE_S
+    armed_at = _armed.get(session.session_id)
+    return armed_at is not None and time.time() - armed_at < STALE_S
+
+
+def _launch(session: Session, stream: RegisterStream, model: str) -> bool:
+    """Запустить детектор. False: сессию уже остановили."""
+    detector_client.start(session.session_id, stream, model)
+    current = store.get_session(session.session_id)
+    if current is not None and not current.finished_at:
+        _armed[session.session_id] = time.time()
+        return True
+    _stop_worker(session.session_id)
+    return False
 
 
 def _schedule_file_start(session: Session, stream: RegisterStream, model: str) -> None:
-    outstream.standby(session.session_id)
     _pending.add(session.session_id)
+    outstream.standby(session.session_id)
     threading.Thread(
         target=_start_after_delay,
         args=(session, stream, model),
@@ -79,7 +116,8 @@ def _start_after_delay(session: Session, stream: RegisterStream, model: str) -> 
         if current is None or current.finished_at:
             return  # сессию удалили, пока шла заглушка
         try:
-            detector_client.start(session.session_id, stream, model)
+            if not _launch(session, stream, model):
+                log.info("сессия %s остановлена до первого кадра", session.session_id[:8])
         except requests.HTTPError as exc:
             log.error("файл %s не стартовал: %s", session.session_id[:8], exc)
             stop_session(session.session_id)
@@ -90,20 +128,16 @@ def _start_after_delay(session: Session, stream: RegisterStream, model: str) -> 
 def _close_broken_duplicate(stream: RegisterStream) -> None:
     """Один источник на одну сессию. Живой дубликат отклоняем, оборванный закрываем."""
     for session in store.list_sessions(active_only=True):
-        same_source = (
-            bool(stream.video) and session.video == stream.video
-        ) or (
+        same_source = (bool(stream.video) and session.video == stream.video) or (
             bool(stream.rtsp_url) and session.rtsp_url == stream.rtsp_url
         )
         if not same_source:
             continue
-        last = frames.last_result(session.session_id)
-        alive = last is not None and time.time() - last.timestamp < STALE_S
-        if alive:
-            raise RuntimeError(
-                f"Источник уже зарегистрирован (сессия {session.session_id[:8]})"
-            )
-        log.info("сессия %s оборвана: закрываем перед повторной регистрацией", session.session_id[:8])
+        if _alive(session):
+            raise RuntimeError(f"Источник уже зарегистрирован (сессия {session.session_id[:8]})")
+        log.info(
+            "сессия %s оборвана: закрываем перед повторной регистрацией", session.session_id[:8]
+        )
         stop_session(session.session_id)
 
 

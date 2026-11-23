@@ -41,7 +41,9 @@ def detect(
     )
 
 
-def _foot(box: tuple[float, float, float, float], width: float, height: float) -> tuple[float, float]:
+def _foot(
+    box: tuple[float, float, float, float], width: float, height: float
+) -> tuple[float, float]:
     return (box[0] + box[2]) / 2 / width, box[3] / height
 
 

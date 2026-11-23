@@ -56,7 +56,9 @@ def render(backend: Backend) -> None:
     chosen_id = st.selectbox("Сессия", list(labels), format_func=lambda key: labels[key][2])
     session, video_url, _ = labels[chosen_id]
     events = backend.events(session["session_id"], since=0)
-    st.caption(f"Событий: {len(events)}. Клик по метке на таймлайне или по строке: переход к моменту.")
+    st.caption(
+        f"Событий: {len(events)}. Клик по метке на таймлайне или по строке: переход к моменту."
+    )
     components.html(
         archive_player.html(video_url, events, session["created_at"]),
         height=580,

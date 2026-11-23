@@ -45,8 +45,8 @@ class LaneNet:
             road, lane = model(tensor)
         road_m = road.argmax(1)[0].detach().cpu().numpy() == 1
         lane_m = lane.argmax(1)[0].detach().cpu().numpy() == 1
-        road_m = road_m[top:road_m.shape[0] - bottom, left:road_m.shape[1] - right]
-        lane_m = lane_m[top:lane_m.shape[0] - bottom, left:lane_m.shape[1] - right]
+        road_m = road_m[top : road_m.shape[0] - bottom, left : road_m.shape[1] - right]
+        lane_m = lane_m[top : lane_m.shape[0] - bottom, left : lane_m.shape[1] - right]
         if road_m.size == 0:
             return None, None
         mask = _color_mask(road_m, lane_m, bgr.shape[1], bgr.shape[0]) if want_mask else None
@@ -75,7 +75,9 @@ class LaneNet:
             log.exception("TwinLiteNet+ не загрузился")
             return None
         self._model = model
-        log.info("TwinLiteNet+ large на %s, потоков torch %s", self._device, torch.get_num_threads())
+        log.info(
+            "TwinLiteNet+ large на %s, потоков torch %s", self._device, torch.get_num_threads()
+        )
         return model
 
 
@@ -91,7 +93,13 @@ def _letterbox(bgr: np.ndarray) -> tuple[np.ndarray, int, int, int, int]:
     bottom = int(round(pad_h / 2 + 0.1))
     resized = cv2.resize(bgr, (new_w, new_h), interpolation=cv2.INTER_AREA)
     boxed = cv2.copyMakeBorder(
-        resized, top, bottom, left, right, cv2.BORDER_CONSTANT, value=(114, 114, 114),
+        resized,
+        top,
+        bottom,
+        left,
+        right,
+        cv2.BORDER_CONSTANT,
+        value=(114, 114, 114),
     )
     rgb = boxed[:, :, ::-1].transpose(2, 0, 1)
     blob = np.ascontiguousarray(rgb, dtype=np.float32)[None] / 255.0
@@ -116,9 +124,7 @@ def _color_mask(road: np.ndarray, lane: np.ndarray, width: int, height: int) -> 
     return cv2.resize(mask, (width, height), interpolation=cv2.INTER_NEAREST)
 
 
-def _fit(
-    left: np.ndarray, right: np.ndarray, min_width: float
-) -> tuple[np.ndarray, np.ndarray]:
+def _fit(left: np.ndarray, right: np.ndarray, min_width: float) -> tuple[np.ndarray, np.ndarray]:
     """Середина одной дугой, ширина линейно к капоту. Зубцы маски в форму не входят."""
     if left.size < 4:
         return left, right

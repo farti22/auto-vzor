@@ -6,10 +6,10 @@ from typing import Any
 from fastapi import APIRouter, Body, Form, HTTPException, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, Response
+from pydantic import BaseModel
 
 from contracts.schemas import DetectionResult, Event, RegisterStream, Session
 from core.config import RECORDINGS_DIR, VIDEOS_DIR
-from pydantic import BaseModel
 from services import detector_client, frames, outstream, store, streams
 
 

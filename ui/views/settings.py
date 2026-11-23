@@ -7,6 +7,7 @@ import streamlit as st
 
 from services.backend import Backend
 
+
 def _field(item: dict) -> None:
     key = item["key"]
     widget_key = f"sett_{key}"
@@ -21,7 +22,11 @@ def _field(item: dict) -> None:
             st.checkbox(label, key=widget_key)
         elif item["type"] == "int":
             st.number_input(
-                label, min_value=item["min"], max_value=item["max"], step=1, key=widget_key,
+                label,
+                min_value=item["min"],
+                max_value=item["max"],
+                step=1,
+                key=widget_key,
             )
         elif item["type"] == "float":
             st.number_input(

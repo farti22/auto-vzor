@@ -26,6 +26,7 @@ CLASS_LABEL = {
 
 class BBox(BaseModel):
     """Рамка объекта на кадре."""
+
     x1: float
     y1: float
     x2: float
@@ -34,6 +35,7 @@ class BBox(BaseModel):
 
 class Detection(BaseModel):
     """Один найденный объект."""
+
     track_id: int
     cls: ObjectClass
     conf: float
@@ -44,6 +46,7 @@ class Detection(BaseModel):
 
 class DetectionResult(BaseModel):
     """Результат разбора одного кадра. session_id не меняется."""
+
     session_id: str
     frame_id: int
     timestamp: float
@@ -58,6 +61,7 @@ class DetectionResult(BaseModel):
 
 class StartSession(BaseModel):
     """Детектор начинает разбор уже известной сессии."""
+
     session_id: str
     source: Source = "file"
     video: str = ""
@@ -68,6 +72,7 @@ class StartSession(BaseModel):
 
 class RegisterStream(BaseModel):
     """Регистрация входа: файл или RTSP. session_id выдаёт server."""
+
     source: Source = "file"
     video: str = ""
     rtsp_url: str = ""
@@ -77,6 +82,7 @@ class RegisterStream(BaseModel):
 
 class Session(BaseModel):
     """Один поток / одна машина."""
+
     session_id: str
     source: Source
     video: str = ""
@@ -92,6 +98,7 @@ class Session(BaseModel):
 
 class Event(BaseModel):
     """Предупреждение для водителя и для клиента API."""
+
     session_id: str
     frame_id: int
     timestamp: float

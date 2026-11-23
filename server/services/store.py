@@ -7,7 +7,7 @@ from uuid import uuid4
 
 from contracts.metrics import BUCKETS, quantile
 from contracts.schemas import Event, RegisterStream, Session
-from contracts.settings import PARAMS, PARAM_BY_KEY, TYPE_NAMES, read_values, validate_update
+from contracts.settings import PARAM_BY_KEY, PARAMS, TYPE_NAMES, read_values, validate_update
 from core.config import DB_PATH
 from services import outputs
 
@@ -237,7 +237,15 @@ def add_metrics(service: str, points: list[dict]) -> None:
             VALUES (?, ?, ?, ?, ?, ?, ?)
             """,
             [
-                (service, item["point"], now, item["n"], item["sum"], item["max"], json.dumps(item["counts"]))
+                (
+                    service,
+                    item["point"],
+                    now,
+                    item["n"],
+                    item["sum"],
+                    item["max"],
+                    json.dumps(item["counts"]),
+                )
                 for item in points
             ],
         )

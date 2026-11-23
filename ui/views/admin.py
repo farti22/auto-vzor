@@ -55,11 +55,22 @@ def render(backend: Backend) -> None:
         st.info("Потоков пока нет")
         return
 
-    labels = {
-        item["session_id"]: session_label(item)
-        for item in sessions
-    }
-    session_id = st.selectbox("Сессии", list(labels), format_func=lambda key: labels[key])
+    if st.session_state.pop("forget_session_pick", False):
+        st.session_state.pop("session_pick", None)
+    labels = {item["session_id"]: session_label(item) for item in sessions}
+    session_id = st.selectbox(
+        "Сессии",
+        list(labels),
+        format_func=lambda key: labels[key],
+        key="session_pick",
+    )
+    if st.button("Остановить", help="Удалить сессию и её события"):
+        error = backend.stop(session_id)
+        if error:
+            st.error(error)
+        else:
+            st.session_state["forget_session_pick"] = True
+            st.rerun()
     chosen = next(item for item in sessions if item["session_id"] == session_id)
     corridor_status(backend, session_id)
     st.code(chosen["output_hls"], language=None)

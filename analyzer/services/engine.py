@@ -242,7 +242,9 @@ def _hard_brake(
     return _make(result, det.track_id, "hard_brake", f"{HARD_BRAKE_MESSAGE} (TTC {tau:.1f} c)")
 
 
-def _step(track: _Track, tau: float | None, result: DetectionResult, det: Detection) -> Event | None:
+def _step(
+    track: _Track, tau: float | None, result: DetectionResult, det: Detection
+) -> Event | None:
     """Шаг лестницы. Понижение на один уровень, повышение сразу до фактического порога."""
     levels = _levels()
     persist_k = cfg.get("analyzer.persist_k")

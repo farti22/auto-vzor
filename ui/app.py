@@ -6,7 +6,8 @@ import streamlit as st
 
 from core.config import SESSION_ID
 from services.backend import Backend
-from views import admin, archive, monitoring, output, settings as settings_view
+from views import admin, archive, monitoring, output
+from views import settings as settings_view
 
 st.set_page_config(page_title="АвтоВзор", layout="wide")
 

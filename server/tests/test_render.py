@@ -1,0 +1,94 @@
+# Дебаг-слой не должен ронять рендер. Нужны Pillow и переменные server.
+# Запуск: PYTHONPATH=server:. python server/tests/test_render.py
+
+import os
+import unittest
+from io import BytesIO
+
+os.environ.setdefault("DETECTOR_URL", "http://detector:8000")
+os.environ.setdefault("ANALYZER_URL", "http://analyzer:8000")
+
+from PIL import Image
+
+from contracts.corridor import Lane, PointRisk
+from contracts.schemas import BBox, Detection, DetectionResult
+from services.render import compose
+
+
+def _jpeg(width: int, height: int) -> bytes:
+    buf = BytesIO()
+    Image.new("RGB", (width, height), (20, 20, 20)).save(buf, format="JPEG")
+    return buf.getvalue()
+
+
+def _png_rgba(width: int, height: int, color: tuple[int, int, int, int]) -> bytes:
+    buf = BytesIO()
+    Image.new("RGBA", (width, height), color).save(buf, format="PNG")
+    return buf.getvalue()
+
+
+def _result() -> DetectionResult:
+    return DetectionResult(
+        session_id="s",
+        frame_id=1,
+        timestamp=1.0,
+        model="test",
+        frame_w=200,
+        frame_h=200,
+        detections=[
+            Detection(
+                track_id=1,
+                cls="person",
+                conf=0.9,
+                bbox=BBox(x1=80, y1=120, x2=120, y2=180),
+            )
+        ],
+        corridor_ready=True,
+        lane=Lane(top=0.5, bottom=1.0, left=[0.28, 0.15], right=[0.72, 0.85]),
+    )
+
+
+def _pixel(raw: bytes, xy: tuple[int, int]) -> tuple[int, int, int]:
+    return Image.open(BytesIO(raw)).convert("RGB").getpixel(xy)
+
+
+class RenderDebugTest(unittest.TestCase):
+    def test_lane_outline_is_drawn_when_enabled(self) -> None:
+        raw = compose(_jpeg(200, 200), _result(), [], show_lane=True)
+        # Верхний левый угол трапеции: (w/2 - 0.22w, h/2) = (56, 100)
+        pixel = _pixel(raw, (56, 100))
+        self.assertGreater(pixel[0], 180)
+        self.assertGreater(pixel[1], 150)
+
+    def test_twinlite_mask_is_blended_when_enabled(self) -> None:
+        mask = _png_rgba(200, 200, (60, 170, 60, 110))
+        raw = compose(_jpeg(200, 200), _result(), [], show_twinlite=True, twinlite_img=mask)
+        pixel = _pixel(raw, (10, 10))
+        self.assertGreater(pixel[1], pixel[0] + 20)
+        self.assertGreater(pixel[1], pixel[2] + 20)
+
+    def test_risk_vector_runs_from_the_point_to_the_boundary(self) -> None:
+        result = _result()
+        result.lane = Lane(top=0.4, bottom=1.0, left=[0.4, 0.4], right=[0.6, 0.6])
+        result.detections[0].risk = PointRisk(dx=0.0, dy=0.1, degrees=0, risk=0, hits=False)
+        raw = compose(_jpeg(200, 200), result, [], show_boxes=False, show_risk=True)
+        # Низ рамки (100, 180), левая граница x=80 на той же высоте.
+        self.assertGreater(_pixel(raw, (90, 180))[1], 100)
+        self.assertEqual(_pixel(raw, (100, 168)), (20, 20, 20))
+
+    def test_disabled_layers_leave_background(self) -> None:
+        mask = _png_rgba(200, 200, (60, 170, 60, 110))
+        plain = compose(_jpeg(200, 200), _result(), [], show_boxes=False, twinlite_img=mask)
+        self.assertEqual(_pixel(plain, (56, 100)), (20, 20, 20))
+        self.assertEqual(_pixel(plain, (80, 120)), (20, 20, 20))
+        self.assertEqual(_pixel(plain, (10, 10)), (20, 20, 20))
+
+        result = _result()
+        result.lane = Lane(top=0.4, bottom=1.0, left=[0.4, 0.4], right=[0.6, 0.6])
+        result.detections[0].risk = PointRisk(dx=0.0, dy=0.1, degrees=0, risk=0, hits=False)
+        raw = compose(_jpeg(200, 200), result, [], show_boxes=False)
+        self.assertEqual(_pixel(raw, (90, 180)), (20, 20, 20))
+
+
+if __name__ == "__main__":
+    unittest.main()

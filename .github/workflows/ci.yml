@@ -1,0 +1,71 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - run: pip install ruff==0.17.6
+      - run: ruff check .
+      - run: ruff format --check .
+
+  test:
+    runs-on: ubuntu-latest
+    env:
+      DETECTOR_URL: http://detector:8000
+      ANALYZER_URL: http://analyzer:8000
+      SERVER_URL: http://server:8000
+      DATA_DIR: /tmp
+      DB_PATH: /tmp/server.db
+      MODELS_DIR: /tmp
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: |
+            analyzer/requirements.txt
+            server/requirements.txt
+      - name: Зависимости
+        run: |
+          pip install -r analyzer/requirements.txt -r server/requirements.txt opencv-python-headless
+          pip install torch --index-url https://download.pytorch.org/whl/cpu
+      - name: contracts
+        run: PYTHONPATH=. python -m unittest contracts/tests/test_settings.py contracts/tests/test_metrics.py contracts/tests/test_corridor.py
+      - name: analyzer
+        run: PYTHONPATH=analyzer:. python -m unittest analyzer/tests/test_engine.py
+      - name: server
+        run: PYTHONPATH=server:. python -m unittest server/tests/test_streams.py server/tests/test_render.py
+      - name: lane
+        run: PYTHONPATH=detector:. python -m unittest detector/tests/test_lane.py
+
+  trivy:
+    needs: test
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        service: [analyzer, server, ui]
+    steps:
+      - uses: actions/checkout@v7
+      - name: Сборка
+        env:
+          DOCKER_BUILDKIT: "1"
+        run: docker build -f ${{ matrix.service }}/Dockerfile -t auto-vzor-${{ matrix.service }}:ci .
+      - name: Trivy
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: auto-vzor-${{ matrix.service }}:ci
+          format: table
+          exit-code: "1"
+          ignore-unfixed: true
+          vuln-type: os,library
+          severity: CRITICAL,HIGH

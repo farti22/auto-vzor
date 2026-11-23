@@ -38,6 +38,18 @@ class Backend:
         except ValueError:
             return response.text
 
+    def stop(self, session_id: str) -> str | None:
+        try:
+            response = requests.delete(f"{SERVER_URL}/streams/{session_id}", timeout=10)
+        except requests.RequestException:
+            return "Server не ответил"
+        if response.ok:
+            return None
+        try:
+            return str(response.json().get("detail", response.text))
+        except ValueError:
+            return response.text
+
     def sessions(self, active: bool = True) -> list[dict]:
         return requests.get(
             f"{SERVER_URL}/sessions",

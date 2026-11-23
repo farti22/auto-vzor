@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from core.config import MODEL_SUFFIXES, MODELS_DIR, VIDEO_SUFFIXES, VIDEOS_DIR
+from core.config import MODEL_SUFFIXES, MODELS_DIR, VIDEOS_DIR
 
 
 def list_files(directory: Path, suffixes: set[str]) -> list[str]:

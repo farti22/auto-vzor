@@ -162,7 +162,9 @@ def _run(session: StartSession) -> None:
 
     tracks = tracker.IoUTracker()
     frame_id = 0
-    log.info("сессия %s: полоса каждые %s кадров, мимо очереди кадра", session.session_id[:8], LANE_EVERY)
+    log.info(
+        "сессия %s: полоса каждые %s кадров, мимо очереди кадра", session.session_id[:8], LANE_EVERY
+    )
     try:
         while not stop.is_set():
             frame = latest.take()
