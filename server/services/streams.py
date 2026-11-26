@@ -1,4 +1,4 @@
-# POST /streams: session_id в SQLite, старт детектора.
+# POST /streams: session_id, старт детектора.
 
 import logging
 import threading

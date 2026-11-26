@@ -175,9 +175,8 @@ def _run(session: StartSession) -> None:
             try:
                 lanes.offer(frame_id, frame)
                 lane, lane_png = lanes.view()
-                started = time.perf_counter()
                 result = pipeline.detect(session, frame, frame_id, tracks, lane)
-                _meter.add("yolo+tracker", (time.perf_counter() - started) * 1000)
+                _meter.add("yolo+tracker", result.yolo_ms)
                 state.results[session.session_id] = result
                 started = time.perf_counter()
                 debug_mask = lane_png if lane_png and cfg.get("debug.twinlite") else None

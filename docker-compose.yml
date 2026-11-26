@@ -1,4 +1,20 @@
 services:
+  db:
+    image: postgres:18-alpine
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    environment:
+      POSTGRES_USER: auto_vzor
+      POSTGRES_PASSWORD: auto_vzor
+      POSTGRES_DB: auto_vzor
+    volumes:
+      - pgdata:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U auto_vzor -d auto_vzor"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
   mediamtx:
     image: bluenviron/mediamtx:1.21.0
     ports:
@@ -19,9 +35,13 @@ services:
       SERVER_URL: http://server:8000
       DATA_DIR: /data
       MODELS_DIR: /models
+      DATABASE_URL: postgresql://auto_vzor:auto_vzor@db:5432/auto_vzor
     volumes:
       - ./models:/models:ro
       - ./data:/data:ro
+    depends_on:
+      db:
+        condition: service_healthy
 
   analyzer:
     build:
@@ -30,9 +50,10 @@ services:
     ports:
       - "${ANALYZER_PORT:-8002}:8000"
     environment:
-      DB_PATH: /data/server.db
-    volumes:
-      - ./data:/data:ro
+      DATABASE_URL: postgresql://auto_vzor:auto_vzor@db:5432/auto_vzor
+    depends_on:
+      db:
+        condition: service_healthy
 
   server:
     build:
@@ -44,7 +65,7 @@ services:
       DETECTOR_URL: http://detector:8000
       ANALYZER_URL: http://analyzer:8000
       DATA_DIR: /data
-      DB_PATH: /data/server.db
+      DATABASE_URL: postgresql://auto_vzor:auto_vzor@db:5432/auto_vzor
       MEDIAMTX_RTSP: rtsp://mediamtx:8554
       MEDIAMTX_RTSP_PUBLIC: rtsp://localhost:8554
       MEDIAMTX_HLS_PUBLIC: http://localhost:8888
@@ -52,9 +73,14 @@ services:
     volumes:
       - ./data:/data
     depends_on:
-      - detector
-      - analyzer
-      - mediamtx
+      db:
+        condition: service_healthy
+      detector:
+        condition: service_started
+      analyzer:
+        condition: service_started
+      mediamtx:
+        condition: service_started
 
   ui:
     build:
@@ -72,3 +98,6 @@ services:
       - ./data:/data
     depends_on:
       - server
+
+volumes:
+  pgdata:

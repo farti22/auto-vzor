@@ -2,7 +2,6 @@
 # Запуск: PYTHONPATH=. python contracts/tests/test_settings.py
 
 import unittest
-from pathlib import Path
 from unittest.mock import patch
 
 from contracts.settings import DEFAULTS, SettingsView, merge, validate_update
@@ -36,12 +35,14 @@ class ValidateTest(unittest.TestCase):
                 "debug.boxes": False,
                 "debug.twinlite": 1,
                 "debug.risk": "false",
+                "debug.perf": True,
             }
         )
         self.assertIs(values["debug.lane"], True)
         self.assertIs(values["debug.boxes"], False)
         self.assertIs(values["debug.twinlite"], True)
         self.assertIs(values["debug.risk"], False)
+        self.assertIs(values["debug.perf"], True)
 
     def test_bool_param_garbage_rejected(self) -> None:
         with self.assertRaises(ValueError):
@@ -78,10 +79,10 @@ class ViewTest(unittest.TestCase):
         )
         clock = iter([0.0, 5.0])
         with (
-            patch("contracts.settings.read_values", side_effect=lambda _path: next(loaded)),
+            patch("contracts.settings.read_values", side_effect=lambda _url: next(loaded)),
             patch("contracts.settings.time.monotonic", side_effect=lambda: next(clock)),
         ):
-            view = SettingsView(Path("."), ttl=1)
+            view = SettingsView("postgresql://unused", ttl=1)
             self.assertEqual(view.get("analyzer.persist_k"), 7)
             self.assertEqual(view.get("analyzer.persist_k"), 2)
 

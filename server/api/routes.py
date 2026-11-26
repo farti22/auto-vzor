@@ -144,7 +144,7 @@ def recording(session_id: str) -> FileResponse:
 
 @router.get("/events")
 def events(session_id: str, since: float = 0) -> list[Event]:
-    """События сессии из SQLite."""
+    """События сессии из БД."""
     return store.list_events(session_id, since)
 
 

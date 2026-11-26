@@ -89,6 +89,31 @@ class RenderDebugTest(unittest.TestCase):
         raw = compose(_jpeg(200, 200), result, [], show_boxes=False)
         self.assertEqual(_pixel(raw, (90, 180)), (20, 20, 20))
 
+    def test_perf_hud_darkens_top_left(self) -> None:
+        perf = {
+            "fps": 9.5,
+            "yolo_ms": 40,
+            "net_ms": 12,
+            "analyzer_ms": 5,
+            "draw_ms": 8,
+            "tracks": 2,
+        }
+        raw = compose(
+            _jpeg(200, 200),
+            _result(),
+            [],
+            show_boxes=False,
+            show_perf=True,
+            perf=perf,
+        )
+        pixel = _pixel(raw, (12, 12))
+        self.assertNotEqual(pixel, (20, 20, 20))
+        self.assertLess(max(pixel), 40)
+
+    def test_perf_off_leaves_corner(self) -> None:
+        raw = compose(_jpeg(200, 200), _result(), [], show_boxes=False, show_perf=False)
+        self.assertEqual(_pixel(raw, (12, 12)), (20, 20, 20))
+
 
 if __name__ == "__main__":
     unittest.main()

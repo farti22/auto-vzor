@@ -15,6 +15,7 @@ def detect(
     tracker: tracker_mod.IoUTracker,
     lane: Lane | None,
 ) -> DetectionResult:
+    started = time.perf_counter()
     raw = yolo.predict(session.model, frame)
     linked = tracker.update([item[2] for item in raw])
     height, width = frame.shape[:2]
@@ -38,6 +39,7 @@ def detect(
         detections=detections,
         corridor_ready=lane is not None,
         lane=lane,
+        yolo_ms=(time.perf_counter() - started) * 1000,
     )
 
 

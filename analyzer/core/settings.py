@@ -1,9 +1,11 @@
-# Чтение настроек анализатора из общей БД server (только чтение).
+# Чтение настроек анализатора из общей БД (только чтение).
 
 import os
-from pathlib import Path
 
 from contracts.settings import SettingsView
 
-DB_PATH = Path(os.environ.get("DB_PATH", "/data/server.db"))
-cfg = SettingsView(DB_PATH)
+DATABASE_URL = os.environ.get(
+    "DATABASE_URL",
+    "postgresql://auto_vzor:auto_vzor@localhost:5432/auto_vzor",
+)
+cfg = SettingsView(DATABASE_URL)

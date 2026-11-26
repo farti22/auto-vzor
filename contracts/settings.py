@@ -1,15 +1,15 @@
 # Реестр настроек всех сервисов: метаданные для формы (ключ, название,
-# описание, тип, диапазон, дефолт), валидация значений и чтение из SQLite.
+# описание, тип, диапазон, дефолт), валидация значений и чтение из Postgres.
 # Метаданные живут тут, в коде; в БД хранятся только значения.
-# Без зависимостей вне stdlib: UI импортирует его через JSON от server.
+# UI получает реестр через JSON от server, сам к БД не ходит.
 
-import sqlite3
 import threading
 import time
 from collections.abc import Iterable
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Any
+
+import psycopg
 
 
 @dataclass(frozen=True)
@@ -275,6 +275,14 @@ PARAMS: list[Param] = [
         False,
         group="Дебаг",
     ),
+    Param(
+        "debug.perf",
+        "FPS и этапы",
+        "На кадре: входящий FPS, треки, YOLO, сеть, анализатор и отрисовка (мс)",
+        bool,
+        False,
+        group="Дебаг",
+    ),
 ]
 
 PARAM_BY_KEY = {param.key: param for param in PARAMS}
@@ -343,15 +351,12 @@ def merge(rows: Iterable[tuple[Any, Any]]) -> dict[str, Any]:
     return values
 
 
-def read_values(db_path: Path) -> dict[str, Any]:
-    """Текущие значения из БД, слитые с дефолтами. Нет БД или таблицы, остаются дефолты."""
-    path = Path(db_path)
-    if not path.exists():
-        return dict(DEFAULTS)
+def read_values(database_url: str) -> dict[str, Any]:
+    """Текущие значения из Postgres, слитые с дефолтами. Нет БД или таблицы: дефолты."""
     try:
-        with sqlite3.connect(f"file:{path}?mode=ro", uri=True) as conn:
+        with psycopg.connect(database_url) as conn:
             rows = conn.execute("SELECT key, value FROM settings").fetchall()
-    except sqlite3.Error:
+    except psycopg.Error:
         return dict(DEFAULTS)
     return merge(rows)
 
@@ -362,8 +367,8 @@ class SettingsView:
     get() дёшев после первого чтения: перечитывает БД не чаще раза в ttl секунд.
     """
 
-    def __init__(self, db_path: Path, ttl: float = 1.0) -> None:
-        self._db_path = Path(db_path)
+    def __init__(self, database_url: str, ttl: float = 1.0) -> None:
+        self._database_url = database_url
         self._ttl = ttl
         self._values: dict[str, Any] | None = None
         self._loaded_at = 0.0
@@ -376,7 +381,7 @@ class SettingsView:
         with self._lock:
             now = time.monotonic()
             if self._values is None or now - self._loaded_at > self._ttl:
-                self._values = read_values(self._db_path)
+                self._values = read_values(self._database_url)
                 self._loaded_at = now
             return self._values.get(key, param.default)
 

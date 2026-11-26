@@ -1,4 +1,4 @@
-# Адреса внутренних сервисов, MediaMTX и файл истории.
+# Адреса внутренних сервисов, MediaMTX и Postgres.
 
 import os
 from pathlib import Path
@@ -6,7 +6,10 @@ from pathlib import Path
 DETECTOR_URL = os.environ["DETECTOR_URL"]
 ANALYZER_URL = os.environ["ANALYZER_URL"]
 DATA_DIR = Path(os.environ.get("DATA_DIR", "/data"))
-DB_PATH = Path(os.environ.get("DB_PATH", str(DATA_DIR / "server.db")))
+DATABASE_URL = os.environ.get(
+    "DATABASE_URL",
+    "postgresql://auto_vzor:auto_vzor@localhost:5432/auto_vzor",
+)
 VIDEOS_DIR = DATA_DIR / "videos"
 # Записи выходных потоков MediaMTX (record: yes), одна папка на сессию.
 RECORDINGS_DIR = DATA_DIR / "recordings"

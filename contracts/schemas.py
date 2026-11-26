@@ -57,6 +57,8 @@ class DetectionResult(BaseModel):
     corridor_ready: bool = False
     # Края своей полосы. Пусто, пока TwinLite ещё не увидел линии.
     lane: Lane | None = None
+    # YOLO + трекер на этом кадре, мс. 0, если не замеряли.
+    yolo_ms: float = 0.0
 
 
 class StartSession(BaseModel):

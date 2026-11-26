@@ -130,6 +130,44 @@ def _blend_twinlite(image: Image.Image, payload: bytes) -> Image.Image:
     return Image.alpha_composite(image, mask)
 
 
+def _perf_lines(perf: dict) -> list[str]:
+    """Короткие строки HUD: FPS / треки и этапы пайплайна в мс."""
+    return [
+        f"{perf.get('fps', 0):.1f} FPS  tracks {int(perf.get('tracks', 0))}",
+        (
+            f"yolo {perf.get('yolo_ms', 0):.0f}  "
+            f"net {perf.get('net_ms', 0):.0f}  "
+            f"an {perf.get('analyzer_ms', 0):.0f}  "
+            f"draw {perf.get('draw_ms', 0):.0f}"
+        ),
+    ]
+
+
+def _draw_perf(
+    image: Image.Image,
+    font: ImageFont.ImageFont,
+    lines: list[str],
+) -> tuple[Image.Image, int]:
+    """Полупрозрачная плашка сверху слева. Возвращает кадр и нижний край блока."""
+    pad = 8
+    gap = 2
+    probe = ImageDraw.Draw(image)
+    sizes = [_text_size(probe, line, font) for line in lines]
+    text_h = sum(h for _, h in sizes) + gap * (len(lines) - 1)
+    bar_w = max(w for w, _ in sizes) + pad * 2
+    bar_h = text_h + pad * 2
+    overlay = Image.new("RGBA", image.size, (0, 0, 0, 0))
+    odraw = ImageDraw.Draw(overlay)
+    odraw.rectangle((8, 8, 8 + bar_w, 8 + bar_h), fill=(*BAR_COLOR, BAR_ALPHA + 40))
+    image = Image.alpha_composite(image, overlay)
+    draw = ImageDraw.Draw(image)
+    y = 8 + pad
+    for line, (_, h) in zip(lines, sizes):
+        draw.text((8 + pad, y), line, fill=(240, 240, 240), font=font)
+        y += h + gap
+    return image, 8 + bar_h
+
+
 def compose(
     preview: bytes,
     result: DetectionResult,
@@ -139,6 +177,8 @@ def compose(
     show_lane: bool = False,
     show_twinlite: bool = False,
     show_risk: bool = False,
+    show_perf: bool = False,
+    perf: dict | None = None,
     twinlite_img: bytes | None = None,
 ) -> bytes:
     image = Image.open(BytesIO(preview)).convert("RGBA")
@@ -148,11 +188,16 @@ def compose(
     label_font = _font(15)
     event_font = _font(17)
     debug_font = _font(12)
+    top = 12
+    if show_perf and perf:
+        image, top = _draw_perf(image, debug_font, _perf_lines(perf))
+        top += 6
+        draw = ImageDraw.Draw(image)
     if show_lane:
         _corridor_outline(draw, image, result)
         if not result.corridor_ready:
             hint = "Ищем свою полосу..."
-            draw.text((12, 12), hint, fill=(255, 180, 60), font=debug_font)
+            draw.text((12, top), hint, fill=(255, 180, 60), font=debug_font)
 
     if show_boxes:
         for detection in result.detections:

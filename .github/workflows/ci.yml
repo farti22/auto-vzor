@@ -9,35 +9,48 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
+      - uses: astral-sh/setup-uv@v7
         with:
-          python-version: "3.13"
-      - run: pip install ruff==0.17.6
-      - run: ruff check .
-      - run: ruff format --check .
+          version: "0.9.13"
+      - run: uvx ruff@0.17.6 check .
+      - run: uvx ruff@0.17.6 format --check .
 
   test:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_USER: auto_vzor
+          POSTGRES_PASSWORD: auto_vzor
+          POSTGRES_DB: auto_vzor
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U auto_vzor -d auto_vzor"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     env:
       DETECTOR_URL: http://detector:8000
       ANALYZER_URL: http://analyzer:8000
       SERVER_URL: http://server:8000
       DATA_DIR: /tmp
-      DB_PATH: /tmp/server.db
+      DATABASE_URL: postgresql://auto_vzor:auto_vzor@localhost:5432/auto_vzor
       MODELS_DIR: /tmp
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
         with:
           python-version: "3.13"
-          cache: pip
-          cache-dependency-path: |
-            analyzer/requirements.txt
-            server/requirements.txt
+      - uses: astral-sh/setup-uv@v7
+        with:
+          version: "0.9.13"
+          enable-cache: true
       - name: Зависимости
         run: |
-          pip install -r analyzer/requirements.txt -r server/requirements.txt opencv-python-headless
-          pip install torch --index-url https://download.pytorch.org/whl/cpu
+          uv pip install --system -r analyzer/requirements.txt -r server/requirements.txt
+          uv pip install --system torch --index-url https://download.pytorch.org/whl/cpu
       - name: contracts
         run: PYTHONPATH=. python -m unittest contracts/tests/test_settings.py contracts/tests/test_metrics.py contracts/tests/test_corridor.py
       - name: analyzer
