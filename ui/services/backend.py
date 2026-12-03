@@ -101,3 +101,49 @@ class Backend:
             return str(response.json().get("detail", response.text))
         except ValueError:
             return response.text
+
+    def clients(self) -> list[dict]:
+        try:
+            return requests.get(f"{SERVER_URL}/clients", timeout=5).json()
+        except requests.RequestException:
+            return []
+
+    def create_client(self, name: str) -> dict | str:
+        response = requests.post(f"{SERVER_URL}/clients", json={"name": name}, timeout=5)
+        if response.ok:
+            return response.json()
+        try:
+            return str(response.json().get("detail", response.text))
+        except ValueError:
+            return response.text
+
+    def client_keys(self, client_id: str) -> list[dict]:
+        try:
+            return requests.get(f"{SERVER_URL}/clients/{client_id}/keys", timeout=5).json()
+        except requests.RequestException:
+            return []
+
+    def create_key(self, client_id: str, environment: str, name: str = "") -> dict | str:
+        response = requests.post(
+            f"{SERVER_URL}/clients/{client_id}/keys",
+            json={"environment": environment, "name": name},
+            timeout=5,
+        )
+        if response.ok:
+            return response.json()
+        try:
+            return str(response.json().get("detail", response.text))
+        except ValueError:
+            return response.text
+
+    def revoke_key(self, key_id: str) -> str | None:
+        try:
+            response = requests.post(f"{SERVER_URL}/keys/{key_id}/revoke", timeout=5)
+        except requests.RequestException:
+            return "Server не ответил"
+        if response.ok:
+            return None
+        try:
+            return str(response.json().get("detail", response.text))
+        except ValueError:
+            return response.text

@@ -131,9 +131,13 @@ def _blend_twinlite(image: Image.Image, payload: bytes) -> Image.Image:
 
 
 def _perf_lines(perf: dict) -> list[str]:
-    """Короткие строки HUD: FPS / треки и этапы пайплайна в мс."""
+    """Короткие строки HUD: FPS, лаг от источника, этапы пайплайна в мс."""
     return [
-        f"{perf.get('fps', 0):.1f} FPS  tracks {int(perf.get('tracks', 0))}",
+        (
+            f"{perf.get('fps', 0):.1f} FPS  "
+            f"lag {perf.get('lag_ms', 0):.0f}  "
+            f"tracks {int(perf.get('tracks', 0))}"
+        ),
         (
             f"yolo {perf.get('yolo_ms', 0):.0f}  "
             f"net {perf.get('net_ms', 0):.0f}  "
@@ -149,8 +153,9 @@ def _draw_perf(
     lines: list[str],
 ) -> tuple[Image.Image, int]:
     """Полупрозрачная плашка сверху слева. Возвращает кадр и нижний край блока."""
-    pad = 8
-    gap = 2
+    pad = 12
+    gap = 4
+    margin = 10
     probe = ImageDraw.Draw(image)
     sizes = [_text_size(probe, line, font) for line in lines]
     text_h = sum(h for _, h in sizes) + gap * (len(lines) - 1)
@@ -158,14 +163,17 @@ def _draw_perf(
     bar_h = text_h + pad * 2
     overlay = Image.new("RGBA", image.size, (0, 0, 0, 0))
     odraw = ImageDraw.Draw(overlay)
-    odraw.rectangle((8, 8, 8 + bar_w, 8 + bar_h), fill=(*BAR_COLOR, BAR_ALPHA + 40))
+    odraw.rectangle(
+        (margin, margin, margin + bar_w, margin + bar_h),
+        fill=(*BAR_COLOR, BAR_ALPHA + 40),
+    )
     image = Image.alpha_composite(image, overlay)
     draw = ImageDraw.Draw(image)
-    y = 8 + pad
+    y = margin + pad
     for line, (_, h) in zip(lines, sizes):
-        draw.text((8 + pad, y), line, fill=(240, 240, 240), font=font)
+        draw.text((margin + pad, y), line, fill=(240, 240, 240), font=font)
         y += h + gap
-    return image, 8 + bar_h
+    return image, margin + bar_h
 
 
 def compose(
@@ -188,10 +196,11 @@ def compose(
     label_font = _font(15)
     event_font = _font(17)
     debug_font = _font(12)
+    perf_font = _font(22)
     top = 12
     if show_perf and perf:
-        image, top = _draw_perf(image, debug_font, _perf_lines(perf))
-        top += 6
+        image, top = _draw_perf(image, perf_font, _perf_lines(perf))
+        top += 8
         draw = ImageDraw.Draw(image)
     if show_lane:
         _corridor_outline(draw, image, result)

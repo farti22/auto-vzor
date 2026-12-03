@@ -15,24 +15,25 @@ from services.outputs import publish_url
 
 log = logging.getLogger("outstream")
 _meter = Meter("outstream", exporter=store.export_metrics)
-FPS = 10
+# Выходной тик под видео с детектора (там же потолок VIDEO_FPS).
+FPS = 30
 _TICK = 1.0 / FPS
 
-# session_id -> (jpeg, ts момента accept на server)
-_latest: dict[str, tuple[bytes, float]] = {}
+# session_id -> (jpeg, ts push на server, captured_at из источника)
+_latest: dict[str, tuple[bytes, float, float]] = {}
 _stopped: set[str] = set()
 _lock = threading.Lock()
 _writers: dict[str, threading.Thread] = {}
 _procs: dict[str, subprocess.Popen] = {}
 
 
-def push(session_id: str, jpeg: bytes) -> None:
+def push(session_id: str, jpeg: bytes, captured_at: float = 0.0) -> None:
     if not MEDIAMTX_RTSP or not jpeg:
         return
     with _lock:
         if session_id in _stopped:
             return
-        _latest[session_id] = (jpeg, time.time())
+        _latest[session_id] = (jpeg, time.time(), captured_at)
     _ensure_writer(session_id)
 
 
@@ -122,8 +123,10 @@ def _write_loop(session_id: str) -> None:
                 if session_id in _stopped:
                     break
                 frame = _latest.get(session_id)
+            captured_at = 0.0
             if frame is not None:
                 last = frame[0]
+                captured_at = frame[2]
             if last is None:
                 time.sleep(_TICK)
                 continue
@@ -143,8 +146,11 @@ def _write_loop(session_id: str) -> None:
                 continue
 
             if frame is not None and frame[1] != last_ts:
+                now = time.time()
                 last_ts = frame[1]
-                _meter.add("accept->ffmpeg", (time.time() - frame[1]) * 1000)
+                _meter.add("accept->ffmpeg", (now - frame[1]) * 1000)
+                if captured_at > 0:
+                    _meter.add("source_lag", (now - captured_at) * 1000)
 
             if warm > 0:
                 warm -= 1

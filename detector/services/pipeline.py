@@ -14,6 +14,7 @@ def detect(
     frame_id: int,
     tracker: tracker_mod.IoUTracker,
     lane: Lane | None,
+    captured_at: float = 0.0,
 ) -> DetectionResult:
     started = time.perf_counter()
     raw = yolo.predict(session.model, frame)
@@ -29,10 +30,11 @@ def detect(
         )
         for track_id, (cls, conf, bbox) in zip(linked, raw)
     ]
+    now = time.time()
     return DetectionResult(
         session_id=session.session_id,
         frame_id=frame_id,
-        timestamp=time.time(),
+        timestamp=now,
         model=session.model,
         frame_w=width,
         frame_h=height,
@@ -40,6 +42,7 @@ def detect(
         corridor_ready=lane is not None,
         lane=lane,
         yolo_ms=(time.perf_counter() - started) * 1000,
+        captured_at=captured_at or now,
     )
 
 

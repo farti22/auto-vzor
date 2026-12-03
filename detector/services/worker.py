@@ -12,7 +12,7 @@ os.environ.setdefault("OPENCV_FFMPEG_CAPTURE_OPTIONS", "rtsp_transport;tcp")
 
 from contracts.corridor import Lane
 from contracts.metrics import Meter
-from contracts.schemas import StartSession
+from contracts.schemas import DetectionResult, StartSession
 from core.settings import cfg
 from services import catalog, corridor_calib, pipeline, server_client, state, tracker
 
@@ -22,9 +22,13 @@ _threads: dict[str, threading.Thread] = {}
 _stop: dict[str, threading.Event] = {}
 
 
-# Полоса на каждом кадре, но не в очереди кадра: TwinLite не должен
-# останавливать отправку кадра, пока считает.
-LANE_EVERY = 1
+# Полоса мимо очереди кадра; TwinLite ~90мс, чаще одного раза на 3 кадра смысла мало.
+LANE_EVERY = 3
+# Видео на server каждый кадр; YOLO+analyzer только каждый N-й (остальные skip_analyze).
+DETECT_EVERY = 3
+# Потолок видеокадров/с: не гоняем быстрее обычного ролика/камеры.
+VIDEO_FPS = 30
+_VIDEO_INTERVAL = 1.0 / VIDEO_FPS
 
 
 def start(session: StartSession) -> None:
@@ -71,17 +75,21 @@ class _LatestFrame:
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._frame = None
+        self._captured_at = 0.0
 
-    def set(self, frame) -> None:
+    def set(self, frame, captured_at: float | None = None) -> None:
         with self._lock:
             self._frame = frame
+            self._captured_at = time.time() if captured_at is None else captured_at
 
-    def take(self):
-        """Забрать кадр и освободить слот. Повторный вызов без нового set() пустой."""
+    def take(self) -> tuple[object, float] | None:
+        """Забрать кадр и время чтения из источника. Без нового set() пусто."""
         with self._lock:
             frame = self._frame
+            if frame is None:
+                return None
             self._frame = None
-            return frame
+            return frame, self._captured_at
 
 
 class _LaneSide:
@@ -162,29 +170,54 @@ def _run(session: StartSession) -> None:
 
     tracks = tracker.IoUTracker()
     frame_id = 0
+    held_result: DetectionResult | None = None
+    next_frame_at = 0.0
     log.info(
-        "сессия %s: полоса каждые %s кадров, мимо очереди кадра", session.session_id[:8], LANE_EVERY
+        "сессия %s: видео ≤%s FPS, YOLO каждые %s кадр.",
+        session.session_id[:8],
+        VIDEO_FPS,
+        DETECT_EVERY,
     )
     try:
         while not stop.is_set():
-            frame = latest.take()
-            if frame is None:
-                time.sleep(0.03)
+            got = latest.take()
+            if got is None:
+                time.sleep(0.005)
                 continue
+            frame, captured_at = got
+            now = time.perf_counter()
+            if now < next_frame_at:
+                time.sleep(next_frame_at - now)
+            next_frame_at = time.perf_counter() + _VIDEO_INTERVAL
             frame_id += 1
             try:
                 lanes.offer(frame_id, frame)
                 lane, lane_png = lanes.view()
-                result = pipeline.detect(session, frame, frame_id, tracks, lane)
-                _meter.add("yolo+tracker", result.yolo_ms)
+                run_detect = held_result is None or (frame_id - 1) % DETECT_EVERY == 0
+                if run_detect:
+                    result = pipeline.detect(
+                        session, frame, frame_id, tracks, lane, captured_at=captured_at
+                    )
+                    _meter.add("yolo+tracker", result.yolo_ms)
+                    held_result = result
+                else:
+                    result = held_result.model_copy(
+                        update={
+                            "frame_id": frame_id,
+                            "timestamp": time.time(),
+                            "captured_at": captured_at,
+                            "lane": lane,
+                            "corridor_ready": lane is not None,
+                            "skip_analyze": True,
+                        }
+                    )
+                if captured_at > 0:
+                    _meter.add("source_lag", (time.time() - captured_at) * 1000)
                 state.results[session.session_id] = result
-                started = time.perf_counter()
                 debug_mask = lane_png if lane_png and cfg.get("debug.twinlite") else None
-                server_client.send(result, _jpeg(frame), debug_mask)
-                _meter.add("send_to_server", (time.perf_counter() - started) * 1000)
+                server_client.offer(result, _jpeg(frame), debug_mask)
             except Exception:
                 log.exception("кадр сессии %s", session.session_id[:8])
-            time.sleep(0.03)
     finally:
         lanes.join()
         reader.join(timeout=5)
@@ -200,12 +233,14 @@ def _read_loop(session: StartSession, latest: _LatestFrame, stop: threading.Even
             log.error("Не открылся источник сессии %s", session.session_id)
             time.sleep(4)
             continue
+        # Файл крутим в темпе источника (не быстрее VIDEO_FPS). Поток без sleep:
+        # лишний буфер сбрасывается слотом latest + лимитом в _run.
         pace = 0.0
         if not stream:
-            fps = capture.get(cv2.CAP_PROP_FPS) or 25
-            if fps <= 0 or fps > 60:
-                fps = 25
-            pace = 1.0 / fps
+            fps = capture.get(cv2.CAP_PROP_FPS) or VIDEO_FPS
+            if fps <= 0:
+                fps = VIDEO_FPS
+            pace = 1.0 / min(fps, VIDEO_FPS)
         log.info("источник сессии %s (pace %.0f ms)", session.session_id[:8], pace * 1000)
         while not stop.is_set():
             ok, frame = capture.read()

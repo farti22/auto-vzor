@@ -16,14 +16,15 @@ from services.twinlite_net import TwinLiteNetPlus
 
 log = logging.getLogger("twinlite")
 
-WEIGHTS = MODELS_DIR / "twinlitenetplus_large.pth"
+# Small быстрее large на CPU; для полосы обычно хватает.
+WEIGHTS = MODELS_DIR / "twinlitenetplus_small.pth"
 _IMG = 640
 # Сколько строк у левого и правого края.
 _GRID = 24
 
 
 class _Cfg:
-    config = "large"
+    config = "small"
 
 
 class LaneNet:
@@ -76,7 +77,7 @@ class LaneNet:
             return None
         self._model = model
         log.info(
-            "TwinLiteNet+ large на %s, потоков torch %s", self._device, torch.get_num_threads()
+            "TwinLiteNet+ small на %s, потоков torch %s", self._device, torch.get_num_threads()
         )
         return model
 

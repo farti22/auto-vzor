@@ -21,7 +21,7 @@ _pending: set[str] = set()
 _armed: dict[str, float] = {}
 
 
-def register(stream: RegisterStream) -> Session:
+def register(stream: RegisterStream, client_id: str = "") -> Session:
     if stream.source == "file" and not stream.video:
         raise RuntimeError("Нужно видео")
     if stream.source == "stream" and not stream.rtsp_url:
@@ -34,7 +34,7 @@ def register(stream: RegisterStream) -> Session:
     if not model:
         raise RuntimeError("Нет доступных моделей")
 
-    session = store.add_session(stream, model)
+    session = store.add_session(stream, model, client_id=client_id)
     try:
         if stream.source == "file":
             _schedule_file_start(session, stream, model)

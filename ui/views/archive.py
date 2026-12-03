@@ -1,8 +1,7 @@
-# Архив: завершённые сессии. Видео + таймлайн с событиями.
+# Записи: завершённые сессии. Видео + таймлайн с событиями.
 # Записи делятся по машине: без фильтра в списке не найти нужную сессию.
 
 import streamlit as st
-import streamlit.components.v1 as components
 
 from core.config import DATA_DIR, SERVER_PUBLIC_URL
 from services.backend import Backend
@@ -46,7 +45,7 @@ def render(backend: Backend) -> None:
     sessions = backend.sessions(active=False)
     entries = _by_car(_entries(sessions))
     if not entries:
-        st.info("Архив пуст: завершённых сессий с видео нет")
+        st.info("Записей пока нет: завершённых сессий с видео нет")
         return
 
     labels = {
@@ -59,7 +58,7 @@ def render(backend: Backend) -> None:
     st.caption(
         f"Событий: {len(events)}. Клик по метке на таймлайне или по строке: переход к моменту."
     )
-    components.html(
+    st.iframe(
         archive_player.html(video_url, events, session["created_at"]),
         height=580,
     )

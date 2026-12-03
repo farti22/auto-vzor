@@ -51,6 +51,7 @@ jobs:
         run: |
           uv pip install --system -r analyzer/requirements.txt -r server/requirements.txt
           uv pip install --system torch --index-url https://download.pytorch.org/whl/cpu
+          uv pip install --system opencv-python-headless==5.1.0.95
       - name: contracts
         run: PYTHONPATH=. python -m unittest contracts/tests/test_settings.py contracts/tests/test_metrics.py contracts/tests/test_corridor.py
       - name: analyzer

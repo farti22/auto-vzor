@@ -42,6 +42,7 @@ def init() -> None:
             video TEXT,
             rtsp_url TEXT,
             car_id TEXT,
+            client_id TEXT NOT NULL DEFAULT '',
             model TEXT,
             created_at DOUBLE PRECISION,
             finished_at DOUBLE PRECISION DEFAULT 0
@@ -78,19 +79,35 @@ def init() -> None:
         )
         """,
         "CREATE INDEX IF NOT EXISTS idx_metrics_ts ON metrics (ts)",
+        # Старые БД без колонки: безопасное добавление.
+        """
+        DO $$
+        BEGIN
+            IF NOT EXISTS (
+                SELECT 1 FROM information_schema.columns
+                WHERE table_name = 'sessions' AND column_name = 'client_id'
+            ) THEN
+                ALTER TABLE sessions ADD COLUMN client_id TEXT NOT NULL DEFAULT '';
+            END IF;
+        END $$
+        """,
     )
     with _connect() as conn:
         for statement in statements:
             conn.execute(statement)
+    from services import clients
+
+    clients.ensure_tables()
 
 
-def add_session(stream: RegisterStream, model: str) -> Session:
+def add_session(stream: RegisterStream, model: str, client_id: str = "") -> Session:
     session = Session(
         session_id=uuid4().hex,
         source=stream.source,
         video=stream.video,
         rtsp_url=stream.rtsp_url,
         car_id=stream.car_id,
+        client_id=client_id,
         model=model,
         created_at=time.time(),
     )
@@ -98,8 +115,8 @@ def add_session(stream: RegisterStream, model: str) -> Session:
         conn.execute(
             """
             INSERT INTO sessions
-            (session_id, source, video, rtsp_url, car_id, model, created_at)
-            VALUES (%s, %s, %s, %s, %s, %s, %s)
+            (session_id, source, video, rtsp_url, car_id, client_id, model, created_at)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
             """,
             (
                 session.session_id,
@@ -107,6 +124,7 @@ def add_session(stream: RegisterStream, model: str) -> Session:
                 session.video,
                 session.rtsp_url,
                 session.car_id,
+                session.client_id,
                 session.model,
                 session.created_at,
             ),

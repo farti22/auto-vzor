@@ -92,6 +92,7 @@ class RenderDebugTest(unittest.TestCase):
     def test_perf_hud_darkens_top_left(self) -> None:
         perf = {
             "fps": 9.5,
+            "lag_ms": 120,
             "yolo_ms": 40,
             "net_ms": 12,
             "analyzer_ms": 5,
@@ -106,7 +107,7 @@ class RenderDebugTest(unittest.TestCase):
             show_perf=True,
             perf=perf,
         )
-        pixel = _pixel(raw, (12, 12))
+        pixel = _pixel(raw, (14, 14))
         self.assertNotEqual(pixel, (20, 20, 20))
         self.assertLess(max(pixel), 40)
 

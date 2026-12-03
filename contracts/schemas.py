@@ -59,6 +59,10 @@ class DetectionResult(BaseModel):
     lane: Lane | None = None
     # YOLO + трекер на этом кадре, мс. 0, если не замеряли.
     yolo_ms: float = 0.0
+    # wall time чтения кадра из файла/RTSP. 0, если неизвестно.
+    captured_at: float = 0.0
+    # True: только обновить выходное видео (боксы с прошлого просчёта), analyzer не звать.
+    skip_analyze: bool = False
 
 
 class StartSession(BaseModel):
@@ -82,6 +86,44 @@ class RegisterStream(BaseModel):
     model: str = ""
 
 
+Environment = Literal["test", "prod"]
+
+
+class Client(BaseModel):
+    """Внешний интегратор (автопарк / партнёр)."""
+
+    client_id: str
+    name: str
+    created_at: float
+
+
+class ApiKeyInfo(BaseModel):
+    """Метаданные ключа. Сам секрет здесь не возвращается."""
+
+    key_id: str
+    client_id: str
+    environment: Environment
+    name: str = ""
+    key_prefix: str
+    created_at: float
+    revoked_at: float = 0
+
+
+class CreateClient(BaseModel):
+    name: str
+
+
+class CreateApiKey(BaseModel):
+    environment: Environment = "test"
+    name: str = ""
+
+
+class CreatedApiKey(ApiKeyInfo):
+    """Ответ при выпуске: полный ключ показывается один раз."""
+
+    api_key: str
+
+
 class Session(BaseModel):
     """Один поток / одна машина."""
 
@@ -90,6 +132,7 @@ class Session(BaseModel):
     video: str = ""
     rtsp_url: str = ""
     car_id: str = ""
+    client_id: str = ""
     model: str
     created_at: float
     finished_at: float = 0

@@ -21,7 +21,7 @@ def current_settings() -> dict:
 at = AppTest.from_file(str(UI_DIR / "app.py"))
 at.run()
 assert not at.exception, [str(e.value)[:200] for e in at.exception]
-print("Тестирование: OK")
+print("Отладка: OK")
 
 # Страница Настройки (рендер-функция та же, что вызывает st.Page)
 open("/tmp/sett_smoke.py", "w").write(
@@ -84,7 +84,7 @@ response = requests.get(f"{SERVER}/videos/dtp_1.mp4", timeout=5, stream=True)
 assert response.status_code == 200, response.status_code
 print("GET /videos/dtp_1.mp4:", response.status_code)
 
-# Страница Архив
+# Страница Записи
 open("/tmp/arc_smoke.py", "w").write(
     "import os\n"
     'os.environ.setdefault("SERVER_URL", "' + SERVER + '")\n'
@@ -98,6 +98,6 @@ open("/tmp/arc_smoke.py", "w").write(
 at3 = AppTest.from_file("/tmp/arc_smoke.py")
 at3.run()
 assert not at3.exception, [str(e.value)[:200] for e in at3.exception]
-print("Архив: OK, сессий в списке:", len(at3.selectbox) and len(at3.selectbox[0].options))
+print("Записи: OK, сессий в списке:", len(at3.selectbox) and len(at3.selectbox[0].options))
 
 print("UI smoke OK")
