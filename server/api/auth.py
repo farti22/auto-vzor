@@ -10,7 +10,7 @@ from services import clients
 api_key_header = APIKeyHeader(
     name="X-Api-Key",
     auto_error=False,
-    description="Ключ клиента (ak_test_… / ak_live_…). Выпускается в админке.",
+    description="Ключ клиента (ak_…). Выпускается в админке.",
 )
 
 

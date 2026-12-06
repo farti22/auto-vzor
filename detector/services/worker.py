@@ -59,7 +59,16 @@ def _open(session: StartSession) -> cv2.VideoCapture:
     return capture
 
 
+# Превью для экрана. Разбор идёт по полному кадру, в выход полный 2K не нужен:
+# несколько таких потоков не успевают отрисоваться и кодироваться, картинка встаёт.
+_PREVIEW_WIDTH = 1280
+
+
 def _jpeg(frame) -> bytes:
+    height, width = frame.shape[:2]
+    if width > _PREVIEW_WIDTH:
+        target_h = int(height * _PREVIEW_WIDTH / width) // 2 * 2
+        frame = cv2.resize(frame, (_PREVIEW_WIDTH, max(2, target_h)), interpolation=cv2.INTER_AREA)
     ok, buffer = cv2.imencode(".jpg", frame, [int(cv2.IMWRITE_JPEG_QUALITY), 70])
     return buffer.tobytes() if ok else b""
 
@@ -129,7 +138,7 @@ class _LaneSide:
         net = corridor_calib.LaneNet()
         lane: Lane | None = None
         held: Lane | None = None
-        held_n = 0
+        held_since = 0.0
         due = 1
         try:
             while not self._stop.is_set():
@@ -144,7 +153,7 @@ class _LaneSide:
                     found, mask = net.region(frame, want_mask=cfg.get("debug.twinlite"))
                     _meter.add("twinlite", (time.perf_counter() - started) * 1000)
                     if found:
-                        lane, held, held_n = corridor_calib.follow(lane, held, found, held_n)
+                        lane, held, held_since = corridor_calib.follow(lane, held, found, held_since)
                     png = _png(mask) if mask is not None else None
                     with self._lock:
                         self._lane = lane

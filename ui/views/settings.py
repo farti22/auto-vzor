@@ -1,7 +1,5 @@
-# Форма настроек: генерируется из реестра, который отдаёт server.
-# UI не знает про конкретные параметры. Новый ключ из contracts/settings.py
-# появится в форме сам. Дефолты живут в реестре (код), в БД только перекрытия;
-# откат = удаление строки, дальше читатели сами берут дефолт.
+# Форма строится из реестра server. Новый ключ в contracts/settings.py появится сам.
+# В БД лежат только изменённые значения, сброс удаляет строку.
 
 import streamlit as st
 
@@ -15,7 +13,7 @@ def _field(item: dict) -> None:
     if widget_key not in st.session_state:
         st.session_state[widget_key] = item["current"]
     overridden = st.session_state[widget_key] != default
-    label = f"{item['ru_name']} · `{key}`" + (" ●" if overridden else "")
+    label = f"{item['ru_name']} ({key})" + (" ●" if overridden else "")
     field, reset = st.columns([5, 1])
     with field:
         if item["type"] == "bool":

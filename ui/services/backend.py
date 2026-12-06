@@ -1,4 +1,4 @@
-# Обёртка над REST server (то же API, что у бортовой системы).
+# Вызовы к server.
 
 import requests
 
@@ -68,8 +68,12 @@ class Backend:
             timeout=5,
         ).json()
 
-    def detections(self, session_id: str):
-        return requests.get(f"{SERVER_URL}/sessions/{session_id}/detections", timeout=5)
+    def overview(self) -> dict | None:
+        try:
+            response = requests.get(f"{SERVER_URL}/overview", timeout=5)
+        except requests.RequestException:
+            return None
+        return response.json() if response.ok else None
 
     def metrics(self, minutes: int = 10) -> dict:
         try:
@@ -123,14 +127,27 @@ class Backend:
         except requests.RequestException:
             return []
 
-    def create_key(self, client_id: str, environment: str, name: str = "") -> dict | str:
+    def create_key(self, client_id: str, name: str = "") -> dict | str:
         response = requests.post(
             f"{SERVER_URL}/clients/{client_id}/keys",
-            json={"environment": environment, "name": name},
+            json={"name": name},
             timeout=5,
         )
         if response.ok:
             return response.json()
+        try:
+            return str(response.json().get("detail", response.text))
+        except ValueError:
+            return response.text
+
+    def set_client_enabled(self, client_id: str, enabled: bool) -> str | None:
+        action = "enable" if enabled else "disable"
+        try:
+            response = requests.post(f"{SERVER_URL}/clients/{client_id}/{action}", timeout=10)
+        except requests.RequestException:
+            return "Server не ответил"
+        if response.ok:
+            return None
         try:
             return str(response.json().get("detail", response.text))
         except ValueError:

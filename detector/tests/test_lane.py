@@ -21,34 +21,46 @@ class FollowTest(unittest.TestCase):
         self.assertEqual(times, 0)
 
     def test_one_jump_is_kept_aside(self) -> None:
-        lane, held, times = follow(_band(), None, _band(0.25))
+        lane, held, since = follow(_band(), None, _band(0.25), now=1.0)
         self.assertEqual(lane.left, [0.4, 0.4])
         self.assertEqual(held.left, [0.65, 0.65])
-        self.assertEqual(times, 1)
+        self.assertEqual(since, 1.0)
 
     def test_repeated_jump_is_accepted_whole(self) -> None:
-        lane, held, times = _band(), None, 0
-        for _ in range(4):
-            lane, held, times = follow(lane, held, _band(0.25), times)
+        lane, held, since = _band(), None, 0.0
+        for step in range(4):
+            lane, held, since = follow(lane, held, _band(0.25), since, now=1.0 + step * 0.2)
         self.assertEqual(lane.left, [0.65, 0.65])
         self.assertIsNone(held)
 
     def test_two_different_jumps_do_not_land(self) -> None:
-        lane, held, times = follow(_band(), None, _band(0.25))
-        lane, held, times = follow(lane, held, _band(-0.25), times)
+        lane, held, since = follow(_band(), None, _band(0.25), now=1.0)
+        lane, held, since = follow(lane, held, _band(-0.25), since, now=1.2)
         self.assertEqual(lane.left, [0.4, 0.4])
         self.assertAlmostEqual(held.left[0], 0.15)
-        self.assertEqual(times, 1)
+        self.assertEqual(since, 1.2)
 
     def test_width_jump_is_kept_aside(self) -> None:
         wide = Lane(top=0.4, bottom=1.0, left=[0.2, 0.2], right=[0.8, 0.8])
         lane, _held, _times = follow(_band(), None, wide)
         self.assertEqual(lane.left, [0.4, 0.4])
 
-    def test_top_may_move_while_edges_stay(self) -> None:
-        lane, held, _times = follow(_band(), None, _band(top=0.2))
-        self.assertAlmostEqual(lane.top, 0.2)
+    def test_small_top_move_is_applied(self) -> None:
+        lane, held, _since = follow(_band(), None, _band(top=0.36), now=1.0)
+        self.assertAlmostEqual(lane.top, 0.36)
         self.assertIsNone(held)
+
+    def test_top_jump_is_kept_aside(self) -> None:
+        lane, held, since = follow(_band(), None, _band(top=0.2), now=1.0)
+        self.assertAlmostEqual(lane.top, 0.4)
+        self.assertIsNotNone(held)
+        self.assertEqual(since, 1.0)
+
+    def test_hood_shift_is_kept_aside(self) -> None:
+        bent = Lane(top=0.4, bottom=1.0, left=[0.4, 0.2], right=[0.6, 0.4])
+        lane, held, _since = follow(_band(), None, bent, now=1.0)
+        self.assertEqual(lane.left, [0.4, 0.4])
+        self.assertIsNotNone(held)
 
 
 class RibbonTest(unittest.TestCase):

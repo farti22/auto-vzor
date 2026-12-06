@@ -6,4 +6,4 @@ def session_label(session: dict, kind: str = "") -> str:
     parts = [car, session["session_id"][:8], session["source"], session["model"]]
     if kind:
         parts.append(kind)
-    return " · ".join(parts)
+    return ", ".join(parts)

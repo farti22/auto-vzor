@@ -11,9 +11,9 @@ from services import detector_client, frames, outstream, store
 
 log = logging.getLogger("streams")
 
-# Активный поток считаем оборванным после.
+# Секунд без кадра, после которых поток считаем оборванным.
 STALE_S = 15
-# Файл начинает играть после черной заглушки: успевают открыться WebRTC и прогреться detector.
+# Файл стартует после чёрной заглушки: за это время открывается WebRTC и прогревается detector.
 FILE_START_DELAY_S = 7
 # Сессия здесь, пока детектор ещё не запущен: заглушка или прогрев.
 _pending: set[str] = set()
@@ -21,7 +21,7 @@ _pending: set[str] = set()
 _armed: dict[str, float] = {}
 
 
-def register(stream: RegisterStream, client_id: str = "") -> Session:
+def register(stream: RegisterStream, client_id: str = "", choose_model: bool = False) -> Session:
     if stream.source == "file" and not stream.video:
         raise RuntimeError("Нужно видео")
     if stream.source == "stream" and not stream.rtsp_url:
@@ -30,7 +30,11 @@ def register(stream: RegisterStream, client_id: str = "") -> Session:
     _close_broken_duplicate(stream)
 
     models = detector_client.models()
-    model = stream.model or (models[0] if models else "")
+    # Модель задаёт только страница «Демо». Запрос с API-ключом её не выбирает.
+    if choose_model and stream.model:
+        model = stream.model
+    else:
+        model = models[0] if models else ""
     if not model:
         raise RuntimeError("Нет доступных моделей")
 
@@ -142,10 +146,9 @@ def _close_broken_duplicate(stream: RegisterStream) -> None:
 
 
 def reconcile_sessions() -> None:
-    """Периодически сверяем активные сессии с воркерами детектора.
+    """Фоном сверяем активные сессии с воркерами детектора.
 
-    Лечит осиротевшие воркеры после рестарта detector или server:
-    недостающие запускаем, лишние останавливаем.
+    После рестарта поднимаем недостающие и гасим лишние.
     """
     threading.Thread(target=_reconcile_loop, daemon=True).start()
 

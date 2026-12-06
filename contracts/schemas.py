@@ -59,7 +59,7 @@ class DetectionResult(BaseModel):
     lane: Lane | None = None
     # YOLO + трекер на этом кадре, мс. 0, если не замеряли.
     yolo_ms: float = 0.0
-    # wall time чтения кадра из файла/RTSP. 0, если неизвестно.
+    # Время чтения кадра из файла или RTSP. 0, если неизвестно.
     captured_at: float = 0.0
     # True: только обновить выходное видео (боксы с прошлого просчёта), analyzer не звать.
     skip_analyze: bool = False
@@ -86,15 +86,13 @@ class RegisterStream(BaseModel):
     model: str = ""
 
 
-Environment = Literal["test", "prod"]
-
-
 class Client(BaseModel):
-    """Внешний интегратор (автопарк / партнёр)."""
+    """Внешний клиент API."""
 
     client_id: str
     name: str
     created_at: float
+    disabled_at: float = 0
 
 
 class ApiKeyInfo(BaseModel):
@@ -102,7 +100,6 @@ class ApiKeyInfo(BaseModel):
 
     key_id: str
     client_id: str
-    environment: Environment
     name: str = ""
     key_prefix: str
     created_at: float
@@ -114,7 +111,6 @@ class CreateClient(BaseModel):
 
 
 class CreateApiKey(BaseModel):
-    environment: Environment = "test"
     name: str = ""
 
 

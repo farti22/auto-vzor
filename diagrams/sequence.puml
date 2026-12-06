@@ -10,8 +10,8 @@ actor "Экран водителя" as Driver
 
 == Регистрация потока ==
 Client -> Server: POST /streams (файл или RTSP, модель)
-Server -> Server: session_id (uuid) → SQLite\npublic URLs ({id}_out)
-Server -> MTX: черная заглушка {id}_out (файл)
+Server -> Server: session_id (uuid) в Postgres\npublic URLs ({id}_out)
+Server -> MTX: чёрная заглушка {id}_out (файл)
 Server -> Det: POST /sessions (RTSP сразу, файл после константы задержки)
 Det -> Det: проверка модели/видео, загрузка YOLO (прогрев)
 Det --> Server: 200, старт worker-а
@@ -25,16 +25,16 @@ Server -> Server: кэш последнего кадра
 Server -> Ana: POST /frames (DetectionResult)
 Ana -> Ana: область, угол к границе, TTC, уведомления\n(схема: diagrams/algorithm.puml)
 Ana --> Server: [Event] (при повышении уровня)
-Server -> Server: события → SQLite\nPIL: рамки + баннеры (цвет/emoji по уровню)
-Server -> MTX: ffmpeg: JPEG-пайп → H.264 → RTSP {id}_out
+Server -> Server: события в Postgres\nPIL: рамки и баннеры
+Server -> MTX: ffmpeg, JPEG в H.264, RTSP {id}_out
 MTX --> Driver: WebRTC
 
-== События для бортовой системы ==
+== Опрос событий ==
 Driver -> Server: GET /events?session_id=&since=\n(опрос раз в 2 с, UI)
 
 == Завершение ==
 Det -> Server: POST /sessions/{id}/done (файл доигран)
-Server -> Server: finished_at в SQLite, стоп ffmpeg
+Server -> Server: finished_at в Postgres, стоп ffmpeg
 Server ->x MTX: поток {id}_out закрыт
 
 == Самовосстановление (фон) ==

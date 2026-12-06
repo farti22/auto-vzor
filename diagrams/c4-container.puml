@@ -13,7 +13,7 @@ rectangle "АвтоВзор" {
 folder "Диск" {
   [data/videos] as videos
   [models] as models
-  [(SQLite)] as db
+  [(Postgres)] as db
 }
 
 client --> server : POST /streams\nGET /events

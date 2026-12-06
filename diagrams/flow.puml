@@ -3,15 +3,15 @@ title Поток session_id
 
 actor "Клиент / UI" as client
 participant server
-database SQLite
+database Postgres
 participant detector
 participant analyzer
 participant MediaMTX
 
 client -> server : POST /streams
 server --> client : session_id, output_webrtc, output_hls
-server -> SQLite : session
-note over server, detector : Файл: черная заглушка и отложенный старт\nRTSP: запуск detector сразу
+server -> Postgres : session
+note over server, detector : Файл: чёрная заглушка и отложенный старт\nRTSP: запуск detector сразу
 server -> detector : POST /sessions
 
 loop кадры
@@ -19,7 +19,7 @@ loop кадры
   server -> analyzer : POST /frames
   analyzer --> server : события
   server -> server : render (рамки, текст)
-  server -> SQLite : события
+  server -> Postgres : события
   server -> MediaMTX : ffmpeg RTSP {id}_out
 end
 

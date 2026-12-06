@@ -21,9 +21,9 @@ def load(name: str) -> YOLO:
 
 
 def warmup(name: str) -> None:
-    """Загрузка + один холостой прогон на пустом кадре. Вызывается при
-    регистрации сессии, чтобы начало видео не уходило в холодный инференс.
-    Повторные вызовы по той же модели это no-op."""
+    """Грузим модель и один раз гоняем пустой кадр при регистрации сессии,
+    чтобы начало видео не ждало холодный старт.
+    Повторный вызов для той же модели ничего не делает."""
     if name in _warmed:
         return
     blank = np.zeros((640, 640, 3), dtype=np.uint8)
@@ -31,11 +31,31 @@ def warmup(name: str) -> None:
     _warmed.add(name)
 
 
+_ANIMALS = frozenset(
+    {
+        "bird",
+        "cat",
+        "dog",
+        "horse",
+        "sheep",
+        "cow",
+        "elephant",
+        "bear",
+        "zebra",
+        "giraffe",
+    }
+)
+
+
 def map_class(name: str) -> ObjectClass | None:
-    """None: объект не на дороге, в кадр и в анализ не попадает."""
+    """None, если объект не с дороги: в кадр и в анализ не попадает."""
     label = name.lower().replace("_", " ")
-    # Светофор висит над полосой, низ рамки попадает в коридор и выглядит как препятствие.
-    if "traffic light" in label:
+    if (
+        "traffic light" in label
+        or "sign" in label
+        or label == "parking meter"
+        or set(label.split()) & _ANIMALS
+    ):
         return None
     if "person" in label or label == "pedestrian":
         return "person"
@@ -57,8 +77,7 @@ def predict(name: str, frame) -> list[tuple[str, float, tuple[float, float, floa
         return found
     names = result.names
     for box in result.boxes:
-        cls_name = str(names[int(box.cls[0])])
-        mapped = map_class(cls_name)
+        mapped = map_class(str(names[int(box.cls[0])]))
         if mapped is None:
             continue
         x1, y1, x2, y2 = (float(v) for v in box.xyxy[0])

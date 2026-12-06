@@ -1,7 +1,6 @@
-# Анализ: TTC из роста рамки + машина уровней + ситуации (выезд, тормоз, съезд).
-# Лестница шлёт событие только при повышении. Ситуация один раз на трек.
-# Вне коридора размер не копим, пока вектор точки не входит в полосу.
-# Пороги читаются из общей БД настроек (см. contracts/settings.py).
+# TTC по росту рамки, уровни и отдельные ситуации (выезд, тормоз, съезд).
+# Событие по лестнице только когда уровень растёт. Ситуация один раз на трек.
+# Вне полосы размер не копим, пока вектор точки не смотрит в полосу.
 
 from collections import deque
 from dataclasses import dataclass, field
@@ -12,7 +11,7 @@ from contracts.schemas import CLASS_LABEL, Detection, DetectionResult, Event
 from core.settings import cfg
 from services.ttc import scale_ttc
 
-# Константы которые нет смысла менять из админка
+# Эти константы из админки не крутим.
 _HISTORY_LEN = 12
 _HYSTERESIS = 1.2
 _SESSION_IDLE_S = 600

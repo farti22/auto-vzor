@@ -1,9 +1,9 @@
-# Полоса каждый кадр: TwinLiteNet+ даёт маску линий и проезжей части.
-# Две линии: лента между ними до открытого конца зелёного. Стоп-линия не конец.
-# Разрыв одной боковой линии область заканчивает. Нет обеих линий: клин по зелёному.
+# Полоса по маске TwinLite. Две линии дают ленту между ними.
+# Если линий нет, берём клин по зелёному перед капотом.
 
 import logging
 import os
+import time
 
 import cv2
 import numpy as np
@@ -16,15 +16,14 @@ from services.twinlite_net import TwinLiteNetPlus
 
 log = logging.getLogger("twinlite")
 
-# Small быстрее large на CPU; для полосы обычно хватает.
-WEIGHTS = MODELS_DIR / "twinlitenetplus_small.pth"
+WEIGHTS = MODELS_DIR / "twinlitenetplus_large.pth"
 _IMG = 640
 # Сколько строк у левого и правого края.
 _GRID = 24
 
 
 class _Cfg:
-    config = "small"
+    config = "large"
 
 
 class LaneNet:
@@ -36,7 +35,7 @@ class LaneNet:
     def region(
         self, bgr: np.ndarray, want_mask: bool = False
     ) -> tuple[Lane | None, np.ndarray | None]:
-        """Края своей полосы и опционально цветная маска raw-результата (BGRA)."""
+        """Края полосы. Если нужна маска, она тоже в ответе (BGRA)."""
         model = self._net()
         if model is None:
             return None, None
@@ -67,8 +66,7 @@ class LaneNet:
             model = TwinLiteNetPlus(_Cfg())
             model.load_state_dict(torch.load(WEIGHTS, map_location="cpu", weights_only=True))
             model.eval().to(self._device)
-            # Общий пул torch на процесс. Половина ядер, чтобы TwinLite рядом с YOLO
-            # не занимал машину целиком и кадр не вставал.
+            # Общий пул torch. Половина ядер, иначе TwinLite вместе с YOLO забивает CPU.
             cores = os.cpu_count() or 2
             torch.set_num_threads(max(1, cores // 2))
         except Exception:
@@ -77,7 +75,7 @@ class LaneNet:
             return None
         self._model = model
         log.info(
-            "TwinLiteNet+ small на %s, потоков torch %s", self._device, torch.get_num_threads()
+            "TwinLiteNet+ large на %s, потоков torch %s", self._device, torch.get_num_threads()
         )
         return model
 
@@ -108,7 +106,7 @@ def _letterbox(bgr: np.ndarray) -> tuple[np.ndarray, int, int, int, int]:
 
 
 def _nearest(row: np.ndarray, center: float) -> tuple[float, float] | None:
-    """Ближайшая линия слева и справа от текущей середины полосы."""
+    """Ближайшие линии слева и справа от середины."""
     xs = np.flatnonzero(row)
     left = xs[xs < center]
     right = xs[xs > center]
@@ -118,7 +116,7 @@ def _nearest(row: np.ndarray, center: float) -> tuple[float, float] | None:
 
 
 def _color_mask(road: np.ndarray, lane: np.ndarray, width: int, height: int) -> np.ndarray:
-    """Raw-результат в цветах: проезжая часть зелёная, разметка красная (BGRA)."""
+    """Дебаг-маска: асфальт зелёный, разметка красная."""
     mask = np.zeros((road.shape[0], road.shape[1], 4), dtype=np.uint8)
     mask[road] = (60, 170, 60, 110)
     mask[lane] = (60, 60, 230, 160)
@@ -126,7 +124,7 @@ def _color_mask(road: np.ndarray, lane: np.ndarray, width: int, height: int) -> 
 
 
 def _fit(left: np.ndarray, right: np.ndarray, min_width: float) -> tuple[np.ndarray, np.ndarray]:
-    """Середина одной дугой, ширина линейно к капоту. Зубцы маски в форму не входят."""
+    """Сглаживаем края: середина дугой, ширина к капоту по прямой."""
     if left.size < 4:
         return left, right
     t = np.linspace(0.0, 1.0, left.size)
@@ -141,9 +139,12 @@ def _edges_at(lane: Lane, ys: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
 
 
 def stable(current: Lane | None, found: Lane) -> bool:
-    """Замер на том же месте, что и область. Скачок середины или ширины не принимаем."""
+    """True, если замер на том же месте. Скачок середины, ширины, капота или дальнего края отбрасываем."""
     if current is None or len(current.left) < 2 or len(found.left) < 2:
         return True
+    jump = cfg.get("lane.jump")
+    if abs(found.top - current.top) > jump:
+        return False
     top = max(current.top, found.top)
     bottom = min(current.bottom, found.bottom)
     if bottom - top < 0.05:
@@ -153,30 +154,38 @@ def stable(current: Lane | None, found: Lane) -> bool:
     f_l, f_r = _edges_at(found, ys)
     center = np.abs((f_l + f_r) - (c_l + c_r)) / 2
     width = np.abs((f_r - f_l) - (c_r - c_l))
-    jump = cfg.get("lane.jump")
+    # У капота сравниваем край напрямую: перцентиль по высоте не видит сдвиг только внизу.
+    if float(center[-1]) > jump or float(width[-1]) > jump:
+        return False
     return float(np.percentile(center, 75)) <= jump and float(np.percentile(width, 75)) <= jump
 
 
-# Сколько кадров подряд новое место должно повториться, чтобы это был не всплеск.
-_HOLD = 4
+# Новое место принимаем, если оно продержалось столько секунд.
+_HOLD_S = 0.6
 
 
 def follow(
-    current: Lane | None, held: Lane | None, found: Lane, times: int = 0
-) -> tuple[Lane, Lane | None, int]:
-    """Нормальный замер заменяет область целиком. Скачок остаётся в стороне.
+    current: Lane | None,
+    held: Lane | None,
+    found: Lane,
+    since: float = 0.0,
+    now: float | None = None,
+) -> tuple[Lane, Lane | None, float]:
+    """Обычный замер сразу становится областью.
 
-    То же новое положение должно повториться несколько кадров подряд.
-    Пока не повторилось, на экране прежняя область, без смешивания со старой.
+    Скачок берём, только если то же место продержалось.
+    До этого на экране остаётся прежняя область.
     """
+    if now is None:
+        now = time.monotonic()
     if stable(current, found):
-        return found, None, 0
+        return found, None, 0.0
     if held is not None and stable(held, found):
-        times += 1
-        if times >= _HOLD:
-            return found, None, 0
-        return (found if current is None else current), found, times
-    return (found if current is None else current), found, 1
+        started = since or now
+        if now - started >= _HOLD_S:
+            return found, None, 0.0
+        return (found if current is None else current), found, started
+    return (found if current is None else current), found, now
 
 
 def _lane_from(
@@ -204,10 +213,10 @@ def _road_between(road: np.ndarray, y: int, lo: float, hi: float) -> bool:
 def _green_end(
     road: np.ndarray, ys: np.ndarray, left: np.ndarray, right: np.ndarray
 ) -> tuple[float, float, float]:
-    """Дальний край это открытый конец зелёного между линиями.
+    """Где между линиями кончается зелёное.
 
-    Красная полоса дорогу не заканчивает: короткий провал зелёного проскакиваем
-    и идём дальше по тому же направлению краёв. Стоп там, где зелёное не продолжилось.
+    Короткий провал проскакиваем и идём дальше по тем же краям.
+    Останавливаемся, если зелёное так и не продолжилось.
     """
     height, width = road.shape
     n = max(4, len(ys) // 3)
@@ -236,7 +245,7 @@ def _green_end(
 
 
 def _ribbon(lane: np.ndarray, road: np.ndarray) -> Lane | None:
-    """Две линии: лента между ними до конца зелёного. Нет обеих: клин по зелёному."""
+    """Лента по линиям. Если обеих нет, клин по зелёному."""
     found = _marked(lane, road)
     return found if found is not None else _unmarked(road)
 
@@ -249,10 +258,9 @@ def _line_at(row: np.ndarray, x: float, slack: int) -> bool:
 def _marked(lane: np.ndarray, road: np.ndarray) -> Lane | None:
     """Асфальт между двумя линиями своей полосы.
 
-    Идём от капота вверх. Середина едет за парой линий, поэтому поворот не привязан
-    к центру кадра. Стоп-линия накрывает обе границы и дорогу не заканчивает:
-    дальний край это открытый конец зелёного. Разрыв одной боковой линии заканчивает
-    область, за него не дорисовываем.
+    Идём от капота вверх, середина едет за парой линий, поворот не привязан к центру кадра.
+    Стоп-линия дорогу не обрывает, дальний край ставим по концу зелёного.
+    Оборвалась одна боковая линия: дальше область не рисуем.
     """
     height, width = lane.shape
     thick = cv2.dilate(lane.astype(np.uint8), np.ones((21, 1), np.uint8)).astype(bool)
@@ -337,7 +345,7 @@ def _run_at(row: np.ndarray, x: int) -> tuple[float, float] | None:
 
 
 def _run_near(row: np.ndarray, x: float, slack: float) -> tuple[float, float] | None:
-    """Зелёный отрезок, в котором лежит x, либо ближайший, если x в коротком провале."""
+    """Зелёный кусок вокруг x. Если x попал в короткий провал, берём ближайший."""
     i = int(np.clip(round(x), 0, row.size - 1))
     if row[i]:
         return _run_at(row, i)
@@ -351,7 +359,7 @@ def _run_near(row: np.ndarray, x: float, slack: float) -> tuple[float, float] | 
 
 
 def _floor_cap(y: int, height: int, width: int, far_y: float, far_w: float, near_w: float) -> float:
-    """Ширина клина на полу: у капота одна полоса, к горизонту уже."""
+    """Ширина клина: у капота одна полоса, к горизонту уже."""
     t = (y / height - far_y) / (1.0 - far_y)
     t = float(np.clip(t, 0.0, 1.0))
     return width * (far_w + (near_w - far_w) * t)
@@ -360,8 +368,8 @@ def _floor_cap(y: int, height: int, width: int, far_y: float, far_w: float, near
 def _unmarked(road: np.ndarray) -> Lane | None:
     """Коридор по зелёному, когда линий нет.
 
-    Узкое зелёное: края дороги, по ним и идём до открытого конца.
-    Шире одной полосы, это пол: клин перед капотом, к горизонту уже, и на полу он короткий.
+    Узкое зелёное идём как края дороги.
+    Шире одной полосы не растягиваем: клин перед капотом, к горизонту уже.
     """
     height, width = road.shape
     step = max(2.0, width * 0.03)

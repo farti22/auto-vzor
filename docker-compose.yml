@@ -17,6 +17,8 @@ services:
 
   mediamtx:
     image: bluenviron/mediamtx:1.21.0
+    environment:
+      TZ: Europe/Minsk
     ports:
       - "8554:8554"
       - "8888:8888"
@@ -24,6 +26,7 @@ services:
     volumes:
       - ./mediamtx.yml:/mediamtx.yml:ro
       - ./data/recordings:/recordings
+      - /usr/share/zoneinfo:/usr/share/zoneinfo:ro
 
   detector:
     build:
@@ -39,6 +42,7 @@ services:
     volumes:
       - ./models:/models:ro
       - ./data:/data:ro
+      - ./data/logs:/data/logs
     depends_on:
       db:
         condition: service_healthy

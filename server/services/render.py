@@ -8,7 +8,7 @@ from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont
 
 from contracts.corridor import boundary_point, in_lane
-from contracts.schemas import CLASS_LABEL, DetectionResult, Event
+from contracts.schemas import BBox, CLASS_LABEL, DetectionResult, Event
 
 ICON_DIR = Path(__file__).resolve().parent.parent / "assets" / "icons"
 
@@ -17,16 +17,18 @@ COLORS = {
     "vehicle": (50, 160, 255),
     "obstacle": (230, 60, 60),
 }
-# Баннер тёмный полупрозрачный, уровень тревоги кодирует цветной знак.
+# Рамка объекта, по которому есть событие. Цвет не от класса.
+ALERT = (255, 140, 0)
+# Баннер тёмный, уровень показывает цвет значка.
 BAR_COLOR = (30, 30, 30)
 BAR_ALPHA = 70  # из 255, ~27% непрозрачности
-BOTTOM_MARGIN = 56
 
 
 @lru_cache
-def _font(size: int = 15) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
+def _font(size: int = 15, bold: bool = False) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
+    name = "DejaVuSans-Bold.ttf" if bold else "DejaVuSans.ttf"
     try:
-        return ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", size)
+        return ImageFont.truetype(f"/usr/share/fonts/truetype/dejavu/{name}", size)
     except OSError:
         return ImageFont.load_default()
 
@@ -36,6 +38,32 @@ def _text_size(draw: ImageDraw.ImageDraw, text: str, font: ImageFont.ImageFont) 
     return box[2] - box[0], box[3] - box[1]
 
 
+def _span(draw: ImageDraw.ImageDraw, text: str, font: ImageFont.ImageFont) -> tuple[int, int]:
+    """Ширина текста и отступ до нижней границы букв."""
+    box = draw.textbbox((0, 0), text, font=font)
+    return box[2] - box[0], box[3]
+
+
+def _tagged(cls: str, conf: float, track_id: int) -> tuple[str, str]:
+    name = CLASS_LABEL.get(cls, str(cls))
+    return f"{conf:.0%}", f" | {name} #{track_id}"
+
+
+def _banner_style(
+    width: int,
+) -> tuple[ImageFont.ImageFont, ImageFont.ImageFont, ImageFont.ImageFont, int, int]:
+    """Шрифт уведомления, строка под ним, высота значка и отступ. От ширины кадра."""
+    message = max(19, round(width * 0.023))
+    debug = max(13, round(message * 0.55))
+    return (
+        _font(message),
+        _font(debug),
+        _font(debug, bold=True),
+        round(message * 1.15),
+        max(10, message // 5),
+    )
+
+
 @lru_cache
 def _icon(event_type: str) -> Image.Image | None:
     """Готовый значок из assets (PNG из SVG). None, если файла нет."""
@@ -43,6 +71,34 @@ def _icon(event_type: str) -> Image.Image | None:
     if not path.is_file():
         return None
     return Image.open(path).convert("RGBA")
+
+
+def _preview_result(result: DetectionResult, width: int, height: int) -> DetectionResult:
+    """Рамки приходят в координатах исходного кадра, превью может быть меньше."""
+    if result.frame_w <= 0 or result.frame_h <= 0 or width <= 0 or height <= 0:
+        return result
+    sx = width / result.frame_w
+    sy = height / result.frame_h
+    if abs(sx - 1) < 1e-3 and abs(sy - 1) < 1e-3:
+        return result
+    detections = []
+    for det in result.detections:
+        box = det.bbox
+        detections.append(
+            det.model_copy(
+                update={
+                    "bbox": BBox(
+                        x1=box.x1 * sx,
+                        y1=box.y1 * sy,
+                        x2=box.x2 * sx,
+                        y2=box.y2 * sy,
+                    )
+                }
+            )
+        )
+    return result.model_copy(
+        update={"detections": detections, "frame_w": float(width), "frame_h": float(height)}
+    )
 
 
 def _corridor_outline(
@@ -79,7 +135,7 @@ def _foot_points(draw: ImageDraw.ImageDraw, image: Image.Image, result: Detectio
 
 
 def _risk_color(risk: float) -> tuple[int, int, int, int]:
-    """0: зелёный, проезд вдоль; 1: красный, вектор в нас."""
+    """0 вдоль полосы (зелёный), 1 в нашу сторону (красный)."""
     t = min(1.0, max(0.0, risk))
     return (
         int(80 + (230 - 80) * t),
@@ -131,7 +187,7 @@ def _blend_twinlite(image: Image.Image, payload: bytes) -> Image.Image:
 
 
 def _perf_lines(perf: dict) -> list[str]:
-    """Короткие строки HUD: FPS, лаг от источника, этапы пайплайна в мс."""
+    """Строки поверх кадра: FPS, лаг от источника, этапы в мс."""
     return [
         (
             f"{perf.get('fps', 0):.1f} FPS  "
@@ -190,13 +246,15 @@ def compose(
     twinlite_img: bytes | None = None,
 ) -> bytes:
     image = Image.open(BytesIO(preview)).convert("RGBA")
+    result = _preview_result(result, image.width, image.height)
     if show_twinlite and twinlite_img:
         image = _blend_twinlite(image, twinlite_img)
     draw = ImageDraw.Draw(image)
     label_font = _font(15)
-    event_font = _font(17)
+    label_bold = _font(15, bold=True)
     debug_font = _font(12)
     perf_font = _font(22)
+    event_font, event_debug_font, debug_bold, icon_h, banner_pad = _banner_style(image.width)
     top = 12
     if show_perf and perf:
         image, top = _draw_perf(image, perf_font, _perf_lines(perf))
@@ -204,67 +262,73 @@ def compose(
         draw = ImageDraw.Draw(image)
     if show_lane:
         _corridor_outline(draw, image, result)
-        if not result.corridor_ready:
-            hint = "Ищем свою полосу..."
-            draw.text((12, top), hint, fill=(255, 180, 60), font=debug_font)
 
+    alert_tracks = {event.track_id for event in events}
     if show_boxes:
         for detection in result.detections:
-            color = COLORS.get(detection.cls, (200, 200, 200))
+            alert = detection.track_id in alert_tracks
+            color = ALERT if alert else COLORS.get(detection.cls, (200, 200, 200))
             box = (detection.bbox.x1, detection.bbox.y1, detection.bbox.x2, detection.bbox.y2)
-            draw.rectangle(box, outline=color, width=3)
-            caption = f"{CLASS_LABEL.get(detection.cls, detection.cls)} #{detection.track_id}"
-            tw, th = _text_size(draw, caption, label_font)
+            draw.rectangle(box, outline=color, width=3 if alert else 2)
+            percent, rest = _tagged(detection.cls, detection.conf, detection.track_id)
+            pw, ph = _text_size(draw, percent, label_bold)
+            rw, rh = _text_size(draw, rest, label_font)
             pad = 4
-            label_top = max(0, box[1] - th - pad * 2)
+            label_top = max(0, box[1] - max(ph, rh) - pad * 2)
             draw.rectangle(
-                (box[0], label_top, box[0] + tw + pad * 2, label_top + th + pad * 2),
+                (box[0], label_top, box[0] + pw + rw + pad * 2, label_top + max(ph, rh) + pad * 2),
                 fill=color,
             )
-            draw.text((box[0] + pad, label_top + pad), caption, fill=(0, 0, 0), font=label_font)
+            draw.text((box[0] + pad, label_top + pad), percent, fill=(0, 0, 0), font=label_bold)
+            draw.text((box[0] + pad + pw, label_top + pad), rest, fill=(0, 0, 0), font=label_font)
 
     if show_lane:
         _foot_points(draw, image, result)
     if show_risk:
         _risk_lines(draw, image, result, debug_font)
 
-    # Уведомления снизу по центру: полупрозрачный баннер, значок + текст + debug-строка.
+    # Уведомления сверху по центру: полупрозрачный баннер, значок + текст + debug-строка.
+    # Свежее ближе к верхнему краю.
     overlay = Image.new("RGBA", image.size, (0, 0, 0, 0))
     odraw = ImageDraw.Draw(overlay)
-    bottom = image.height - BOTTOM_MARGIN
+    y = top
     layout = []
     for event in reversed(events[-2:]):
         text = event.message or event.type
         det = next((d for d in result.detections if d.track_id == event.track_id), None)
-        cls_name = CLASS_LABEL.get(det.cls, str(det.cls)) if det is not None else "?"
-        debug = f"#{event.track_id} {cls_name}"
+        if det is None:
+            percent, rest = "", f"#{event.track_id} ?"
+        else:
+            percent, rest = _tagged(det.cls, det.conf, event.track_id)
         glyph = _icon(event.type)
-        tw, th = _text_size(draw, text, event_font)
-        dw, dh = _text_size(draw, debug, debug_font)
-        pad = 10
-        icon_h = 24
-        gap = 8
+        tw, text_bottom = _span(draw, text, event_font)
+        pw = _span(draw, percent, debug_bold)[0] if percent else 0
+        dw, debug_bottom = _span(draw, rest, event_debug_font)
+        dw += pw
+        gap = max(8, banner_pad // 2)
         icon_w = glyph.width * icon_h // glyph.height if glyph is not None else 0
-        bar_h = th + dh + pad * 2 + 4
-        bar_w = icon_w + gap + max(tw, dw) + pad * 4
+        bar_h = banner_pad + text_bottom + gap + debug_bottom + banner_pad
+        bar_w = icon_w + gap + max(tw, dw) + banner_pad * 4
         x1 = (image.width - bar_w) / 2
-        bottom -= bar_h
-        odraw.rectangle((x1, bottom, x1 + bar_w, bottom + bar_h), fill=(*BAR_COLOR, BAR_ALPHA))
-        layout.append((glyph, icon_w, icon_h, x1, bottom, bar_h, text, debug, th))
-        bottom -= 6
+        odraw.rectangle((x1, y, x1 + bar_w, y + bar_h), fill=(*BAR_COLOR, BAR_ALPHA))
+        layout.append((glyph, icon_w, icon_h, x1, y, bar_h, text, percent, rest, text_bottom))
+        y += bar_h + 6
     image = Image.alpha_composite(image, overlay)
     draw = ImageDraw.Draw(image)
 
-    for glyph, icon_w, icon_h, x1, bottom, bar_h, text, debug, th in layout:
-        pad = 10
-        gap = 8
-        text_x = x1 + pad * 2
+    for glyph, icon_w, icon_h, x1, y, bar_h, text, percent, rest, th in layout:
+        text_x = x1 + banner_pad * 2
         if glyph is not None:
             small = glyph.resize((icon_w, icon_h), Image.LANCZOS)
-            image.paste(small, (round(text_x), round(bottom + (bar_h - icon_h) / 2)), small)
+            image.paste(small, (round(text_x), round(y + (bar_h - icon_h) / 2)), small)
             text_x += icon_w + gap
-        draw.text((text_x, bottom + pad), text, fill=(255, 255, 255), font=event_font)
-        draw.text((text_x, bottom + pad + th + 4), debug, fill=(210, 210, 210), font=debug_font)
+        draw.text((text_x, y + banner_pad), text, fill=(255, 255, 255), font=event_font)
+        line_y = y + banner_pad + th + gap
+        cursor = text_x
+        if percent:
+            draw.text((cursor, line_y), percent, fill=(255, 255, 255), font=debug_bold)
+            cursor += _span(draw, percent, debug_bold)[0]
+        draw.text((cursor, line_y), rest, fill=(210, 210, 210), font=event_debug_font)
 
     output = BytesIO()
     image.convert("RGB").save(output, format="JPEG", quality=75)

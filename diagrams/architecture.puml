@@ -9,7 +9,7 @@ rectangle "MediaMTX" as MTX
 rectangle "server" as Server
 rectangle "detector" as Det
 rectangle "analyzer" as Ana
-database "SQLite" as DB
+database "Postgres" as DB
 
 Client --> Server : POST /streams\nGET /events
 Client --> MTX : WebRTC/RTSP\n{session_id}_out

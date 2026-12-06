@@ -11,6 +11,7 @@ node "Хост" {
     artifact "detector :8001" as detector
     artifact "analyzer :8002" as analyzer
     artifact "ui :8501" as ui
+    artifact "postgres :5432" as db
   }
 }
 
@@ -21,8 +22,11 @@ models -down- detector
 
 ui --> server : HTTP API
 ui --> mtx : WebRTC {id}_out
+server --> db : SQL
 server --> detector : HTTP
 server --> analyzer : HTTP
+detector --> db : SQL
+analyzer --> db : SQL
 server --> mtx : RTSP {id}_out
 detector --> server : POST /frames
 @enduml

@@ -18,6 +18,8 @@ _meter = Meter("outstream", exporter=store.export_metrics)
 # Выходной тик под видео с детектора (там же потолок VIDEO_FPS).
 FPS = 30
 _TICK = 1.0 / FPS
+# Шире этого в x264 не отдаём: несколько потоков 2K забивают кодировщик, плеер замирает.
+_MAX_WIDTH = 1280
 
 # session_id -> (jpeg, ts push на server, captured_at из источника)
 _latest: dict[str, tuple[bytes, float, float]] = {}
@@ -112,10 +114,26 @@ def _spawn(session_id: str) -> subprocess.Popen:
     return proc
 
 
+def _fit(jpeg: bytes) -> tuple[bytes, tuple[int, int]]:
+    """Кадр не шире _MAX_WIDTH. Смена размера на лету рвёт x264."""
+    with Image.open(BytesIO(jpeg)) as image:
+        width, height = image.size
+        if width <= _MAX_WIDTH:
+            return jpeg, (width, height)
+        target_w = _MAX_WIDTH
+        target_h = max(2, int(height * target_w / width) // 2 * 2)
+        fitted = image.convert("RGB").resize((target_w, target_h), Image.BILINEAR)
+    buf = BytesIO()
+    fitted.save(buf, format="JPEG", quality=75)
+    return buf.getvalue(), (target_w, target_h)
+
+
 def _write_loop(session_id: str) -> None:
     proc: subprocess.Popen | None = None
     last: bytes | None = None
+    source: bytes | None = None
     last_ts = 0.0
+    size: tuple[int, int] | None = None
     warm = 0
     try:
         while True:
@@ -124,15 +142,25 @@ def _write_loop(session_id: str) -> None:
                     break
                 frame = _latest.get(session_id)
             captured_at = 0.0
+            current = size
             if frame is not None:
-                last = frame[0]
                 captured_at = frame[2]
-            if last is None:
+                if frame[0] is not source:
+                    source = frame[0]
+                    last, current = _fit(source)
+            if last is None or current is None:
                 time.sleep(_TICK)
                 continue
 
-            if proc is None or proc.poll() is not None:
+            if proc is None or proc.poll() is not None or current != size:
+                if proc is not None and proc.poll() is None:
+                    try:
+                        proc.stdin.close()
+                    except OSError:
+                        pass
+                    proc.terminate()
                 proc = _spawn(session_id)
+                size = current
                 warm = 5
 
             try:

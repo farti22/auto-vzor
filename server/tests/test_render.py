@@ -11,7 +11,7 @@ os.environ.setdefault("ANALYZER_URL", "http://analyzer:8000")
 from PIL import Image
 
 from contracts.corridor import Lane, PointRisk
-from contracts.schemas import BBox, Detection, DetectionResult
+from contracts.schemas import BBox, Detection, DetectionResult, Event
 from services.render import compose
 
 
@@ -53,6 +53,17 @@ def _pixel(raw: bytes, xy: tuple[int, int]) -> tuple[int, int, int]:
 
 
 class RenderDebugTest(unittest.TestCase):
+    def test_boxes_follow_the_smaller_preview(self) -> None:
+        result = _result()
+        result.frame_w = 400
+        result.frame_h = 400
+        result.detections[0].bbox = BBox(x1=160, y1=240, x2=240, y2=360)
+        raw = compose(_jpeg(200, 200), result, [])
+        # Левый край рамки после масштаба 1/2: x=80, середина по высоте y=150.
+        pixel = _pixel(raw, (80, 150))
+        self.assertGreater(pixel[1], 150)
+        self.assertEqual(_pixel(raw, (40, 150)), (20, 20, 20))
+
     def test_lane_outline_is_drawn_when_enabled(self) -> None:
         raw = compose(_jpeg(200, 200), _result(), [], show_lane=True)
         # Верхний левый угол трапеции: (w/2 - 0.22w, h/2) = (56, 100)
@@ -110,6 +121,37 @@ class RenderDebugTest(unittest.TestCase):
         pixel = _pixel(raw, (14, 14))
         self.assertNotEqual(pixel, (20, 20, 20))
         self.assertLess(max(pixel), 40)
+
+    def test_event_turns_the_box_orange(self) -> None:
+        event = Event(
+            session_id="s",
+            frame_id=1,
+            timestamp=1.0,
+            type="attention",
+            track_id=1,
+            message="В зоне внимания",
+        )
+        raw = compose(_jpeg(200, 200), _result(), [event])
+        pixel = _pixel(raw, (80, 150))
+        self.assertGreater(pixel[0], 180)
+        self.assertGreater(pixel[0], pixel[1])
+
+    def test_event_banner_sits_at_the_top(self) -> None:
+        event = Event(
+            session_id="s",
+            frame_id=1,
+            timestamp=1.0,
+            type="attention",
+            track_id=1,
+            message="В зоне внимания",
+        )
+        raw = compose(_jpeg(320, 240), _result(), [event], show_boxes=False)
+        image = Image.open(BytesIO(raw)).convert("RGB")
+        center = image.width // 2
+        top = [image.getpixel((center, y)) for y in range(10, 140)]
+        bottom = [image.getpixel((center, y)) for y in range(200, 230)]
+        self.assertTrue(any(max(pixel) > 180 for pixel in top))
+        self.assertTrue(all(pixel == (20, 20, 20) for pixel in bottom))
 
     def test_perf_off_leaves_corner(self) -> None:
         raw = compose(_jpeg(200, 200), _result(), [], show_boxes=False, show_perf=False)

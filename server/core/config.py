@@ -11,7 +11,7 @@ DATABASE_URL = os.environ.get(
     "postgresql://auto_vzor:auto_vzor@localhost:5432/auto_vzor",
 )
 VIDEOS_DIR = DATA_DIR / "videos"
-# Записи выходных потоков MediaMTX (record: yes), одна папка на сессию.
+# Записи MediaMTX: data/recordings/ГГГГ-ММ-ДД/ЧЧ-ММ-СС-мкс_{session_id}_out.mp4
 RECORDINGS_DIR = DATA_DIR / "recordings"
 MEDIAMTX_RTSP = os.environ.get("MEDIAMTX_RTSP", "")
 MEDIAMTX_RTSP_PUBLIC = os.environ.get("MEDIAMTX_RTSP_PUBLIC", "rtsp://localhost:8554")

@@ -1,17 +1,14 @@
-# Отладка: слева запуск сессии, справа плеер и сводка.
-
-from datetime import datetime, timezone
+# Демо: слева запуск сессии, справа плеер и события.
 
 import pandas as pd
 import streamlit as st
 
 from core.config import VIDEO_SUFFIXES, VIDEOS_DIR
 from services.backend import Backend
-from utils.corridor import corridor_banner
+from utils.clock import format_ts
 from utils.session import session_label
 from utils.video import save_upload
 
-_CLS = {"person": "Человек", "vehicle": "Машина", "obstacle": "Препятствие"}
 _EVENT_FEED_MAX = 40
 
 
@@ -111,7 +108,6 @@ def _sessions(backend: Backend, sessions: list[dict]) -> None:
 
 def _watch(backend: Backend, session: dict) -> None:
     session_id = session["session_id"]
-    corridor_status(backend, session_id)
     st.iframe(session["output_webrtc"], height=420)
     live(backend, session_id)
     with st.expander("Ссылки для проверки"):
@@ -125,22 +121,11 @@ def _watch(backend: Backend, session: dict) -> None:
 
 
 @st.fragment(run_every=2.0)
-def corridor_status(backend: Backend, session_id: str) -> None:
-    response = backend.detections(session_id)
-    corridor_banner(response.json() if response.ok else None)
-
-
-@st.fragment(run_every=2.0)
 def live(backend: Backend, session_id: str) -> None:
     if st.session_state.get("live_session") != session_id:
         st.session_state["live_session"] = session_id
         st.session_state[f"events_since_{session_id}"] = 0.0
         st.session_state[f"events_feed_{session_id}"] = []
-
-    payload = None
-    detections = backend.detections(session_id)
-    if detections.ok:
-        payload = detections.json()
 
     since_key = f"events_since_{session_id}"
     feed_key = f"events_feed_{session_id}"
@@ -153,48 +138,18 @@ def live(backend: Backend, session_id: str) -> None:
         feed = feed[-_EVENT_FEED_MAX:]
         st.session_state[feed_key] = feed
 
-    tracks = payload.get("detections") or [] if payload else []
-    yolo = float(payload.get("yolo_ms") or 0) if payload else 0.0
-    c1, c2, c3 = st.columns(3)
-    c1.metric("Треки", len(tracks))
-    c2.metric("YOLO, мс", f"{yolo:.0f}" if yolo else "—")
-    c3.metric("События в ленте", len(feed))
-
     st.markdown("##### События")
-    if feed:
-        rows = [
-            {
-                "время": _fmt_ts(item.get("timestamp")),
-                "тип": item.get("type", ""),
-                "сообщение": item.get("message", ""),
-                "track": item.get("track_id", ""),
-            }
-            for item in reversed(feed)
-        ]
-        st.dataframe(pd.DataFrame(rows), width="stretch", hide_index=True, height=220)
-    else:
+    if not feed:
         st.caption("Пока тихо")
-
-    st.markdown("##### Объекты на кадре")
-    if tracks:
-        brief = [
-            f"{_CLS.get(item.get('cls'), item.get('cls'))} "
-            f"#{item.get('track_id')} · {float(item.get('conf') or 0):.0%}"
-            for item in tracks
-        ]
-        st.write(" · ".join(brief))
-    else:
-        st.caption("Пусто")
-
-    with st.expander("Сырой JSON детектора"):
-        if payload is not None:
-            st.json(payload)
-        else:
-            st.caption("Детекций пока нет")
-
-
-def _fmt_ts(value) -> str:
-    try:
-        return datetime.fromtimestamp(float(value), tz=timezone.utc).astimezone().strftime("%H:%M:%S")
-    except (TypeError, ValueError, OSError):
-        return ""
+        return
+    st.dataframe(
+        pd.DataFrame(
+            {
+                "Время": [format_ts(item.get("timestamp"), "%H:%M:%S") for item in reversed(feed)],
+                "Сообщение": [item.get("message", "") for item in reversed(feed)],
+            }
+        ),
+        width="stretch",
+        hide_index=True,
+        height=220,
+    )

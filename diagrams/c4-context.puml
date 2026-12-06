@@ -1,7 +1,7 @@
 @startuml c4-context
 title C4: контекст
 
-actor "Клиент / UI\n(борт, Streamlit)" as client
+actor "Клиент / UI\n(Streamlit)" as client
 rectangle "АвтоВзор" as system {
   note right
     API: регистрация потока, события.
