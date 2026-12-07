@@ -6,7 +6,7 @@ from collections import deque
 from dataclasses import dataclass, field
 from statistics import median
 
-from contracts.corridor import in_lane
+from contracts.corridor import in_front, in_lane, in_outer_half
 from contracts.schemas import CLASS_LABEL, Detection, DetectionResult, Event
 from core.settings import cfg
 from services.ttc import scale_ttc
@@ -87,9 +87,9 @@ def analyze(result: DetectionResult) -> list[Event]:
         cx = (det.bbox.x1 + det.bbox.x2) / 2
         height = det.bbox.y2 - det.bbox.y1
         inside = in_lane(box, result.frame_w, result.frame_h, result.lane)
-        # Вектор в область включает TTC ещё снаружи. Без вектора как раньше, только изнутри.
+        # Вектор в область включает TTC ещё снаружи
         counts = det.risk.hits if det.risk is not None else inside
-        if not inside:
+        if not inside and not in_front(box, result.frame_w, result.frame_h, result.lane):
             _leave(track, cx, height, keep_sizes=counts)
         if not counts:
             continue
@@ -160,14 +160,17 @@ def _situations(
     sudden = _sudden(track, det, result, cx)
     if sudden:
         events.append(sudden)
+    side = _from_the_side(track, det, result, height)
+    if side:
+        events.append(side)
     return events
 
 
 def _sudden(track: _Track, det: Detection, result: DetectionResult, cx: float) -> Event | None:
-    """Вход в близкий коридор. Машина впереди с первого кадра сюда не относится.
+    """Вход в близкий коридор
 
     Машина или препятствие считаются вклиниванием только при заметном
-    боковом сдвиге. Возврат на то же место после короткого выхода не считается.
+    боковом сдвиге.
     """
     if track.sudden_sent or track.close_run < _SUDDEN_HOLD:
         return None
@@ -182,6 +185,26 @@ def _sudden(track: _Track, det: Detection, result: DetectionResult, cx: float) -
         return None
     track.sudden_sent = True
     return _make(result, det.track_id, "sudden_appearance", SUDDEN_MESSAGE[det.cls])
+
+
+def _from_the_side(
+    track: _Track,
+    det: Detection,
+    result: DetectionResult,
+    height: float,
+) -> Event | None:
+    if track.sudden_sent or det.cls != "vehicle" or track.close_run < _SUDDEN_HOLD:
+        return None
+    box = (det.bbox.x1, det.bbox.y1, det.bbox.x2, det.bbox.y2)
+    if not in_outer_half(box, result.frame_w, result.frame_h, result.lane):
+        return None
+    if len(track.sizes) < _SUDDEN_HOLD:
+        return None
+    earlier = track.sizes[-_SUDDEN_HOLD][1]
+    if earlier <= 0 or height < earlier * cfg.get("analyzer.hard_brake_grow"):
+        return None
+    track.sudden_sent = True
+    return _make(result, det.track_id, "sudden_appearance", SUDDEN_MESSAGE["vehicle"])
 
 
 def _drift(
@@ -223,8 +246,14 @@ def _hard_brake(
     result: DetectionResult,
     tau: float | None,
 ) -> Event | None:
-    """Машина уже в полосе: сначала размер стоял, потом резко вырос."""
+    """Машина в середине полосы: сначала размер стоял, потом резко вырос.
+
+    У края тот же рост означает заход сбоку, не торможение впереди.
+    """
     if track.hard_brake_sent or det.cls != "vehicle":
+        return None
+    box = (det.bbox.x1, det.bbox.y1, det.bbox.x2, det.bbox.y2)
+    if in_outer_half(box, result.frame_w, result.frame_h, result.lane):
         return None
     if tau is None or tau >= cfg.get("analyzer.hard_brake_tau"):
         return None

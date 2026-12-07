@@ -20,6 +20,9 @@ hlsSegmentDuration: 500ms
 hlsSegmentCount: 24
 webrtc: yes
 webrtcAddress: :8889
+webrtcIPsFromInterfaces: no
+webrtcAdditionalHosts: [127.0.0.1]
+webrtcLocalUDPAddress: :8189
 
 paths:
   all_others:

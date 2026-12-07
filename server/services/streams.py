@@ -13,9 +13,7 @@ log = logging.getLogger("streams")
 
 # Секунд без кадра, после которых поток считаем оборванным.
 STALE_S = 15
-# Файл стартует после чёрной заглушки: за это время открывается WebRTC и прогревается detector.
-FILE_START_DELAY_S = 7
-# Сессия здесь, пока детектор ещё не запущен: заглушка или прогрев.
+# Сессия здесь, пока детектор ещё не запущен.
 _pending: set[str] = set()
 # session_id -> время ответа детектора. Кадра может ещё не быть.
 _armed: dict[str, float] = {}
@@ -105,20 +103,20 @@ def _launch(session: Session, stream: RegisterStream, model: str) -> bool:
 
 def _schedule_file_start(session: Session, stream: RegisterStream, model: str) -> None:
     _pending.add(session.session_id)
+    # Путь публикуем сразу. Иначе плеер MediaMTX не находит поток и ждёт 2 секунды.
     outstream.standby(session.session_id)
     threading.Thread(
-        target=_start_after_delay,
+        target=_start_file,
         args=(session, stream, model),
         daemon=True,
     ).start()
 
 
-def _start_after_delay(session: Session, stream: RegisterStream, model: str) -> None:
+def _start_file(session: Session, stream: RegisterStream, model: str) -> None:
     try:
-        time.sleep(FILE_START_DELAY_S)
         current = store.get_session(session.session_id)
         if current is None or current.finished_at:
-            return  # сессию удалили, пока шла заглушка
+            return
         try:
             if not _launch(session, stream, model):
                 log.info("сессия %s остановлена до первого кадра", session.session_id[:8])
@@ -169,7 +167,7 @@ def _reconcile_loop() -> None:
                     model=session.model,
                 )
                 if session.source == "file":
-                    log.info("восстанавливаем заглушку файла %s", session_id[:8])
+                    log.info("перезапускаем файл %s", session_id[:8])
                     _schedule_file_start(session, stream, session.model)
                     continue
                 log.info("оживляем сессию %s", session_id[:8])

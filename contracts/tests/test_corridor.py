@@ -3,7 +3,7 @@
 
 import unittest
 
-from contracts.corridor import Lane, in_lane, lane_pose, pose_risk
+from contracts.corridor import Lane, in_front, in_lane, in_outer_half, lane_pose, pose_risk
 
 LANE = Lane(top=0.5, bottom=1.0, left=[0.28, 0.15], right=[0.72, 0.85])
 
@@ -47,6 +47,26 @@ class RiskVectorTest(unittest.TestCase):
         self.assertGreater(risk.dy, 0)
         self.assertGreater(risk.degrees, 70)
         self.assertTrue(risk.hits)
+
+    def test_ahead_and_wider_than_the_lane_is_still_the_front(self) -> None:
+        risk = self._risk(0.15, 0.15, 0.15, 0.32)
+        assert risk is not None
+        self.assertGreater(risk.degrees, 70)
+        self.assertTrue(risk.hits)
+
+    def test_front_keeps_the_foot_motion_when_the_edge_slides(self) -> None:
+        risk = pose_risk(self.lane, 0.5, 0.3, 0.0, 0.0, 0.08)
+        assert risk is not None
+        self.assertGreater(risk.degrees, 70)
+        self.assertTrue(risk.hits)
+
+    def test_just_under_the_far_edge_is_still_ahead(self) -> None:
+        risk = pose_risk(self.lane, 0.5, 0.44, 0.0, 0.0, 0.03)
+        assert risk is not None
+        self.assertGreater(risk.degrees, 70)
+        self.assertTrue(risk.hits)
+        self.assertTrue(in_front((400, 300, 600, 440), 1000, 1000, self.lane))
+        self.assertFalse(in_front((400, 600, 600, 800), 1000, 1000, self.lane))
 
     def test_still_point_means_same_speed(self) -> None:
         risk = self._risk(0.2, 0.8, 0.2, 0.8)
@@ -101,6 +121,11 @@ class CorridorTest(unittest.TestCase):
         self.assertTrue(in_lane((460, 700, 540, 900), 1000, 1000, LANE))
         self.assertFalse(in_lane((40, 750, 120, 850), 1000, 1000, LANE))
         self.assertFalse(in_lane((460, 200, 540, 400), 1000, 1000, LANE))
+
+    def test_outer_half_is_the_side_of_the_lane(self) -> None:
+        self.assertFalse(in_outer_half((460, 700, 540, 800), 1000, 1000, LANE))
+        self.assertTrue(in_outer_half((660, 700, 740, 800), 1000, 1000, LANE))
+        self.assertFalse(in_outer_half((40, 700, 120, 800), 1000, 1000, LANE))
 
 
 if __name__ == "__main__":

@@ -75,20 +75,20 @@ class IoUTracker:
         return linked
 
     def note_pose(
-        self, track_id: int, gap: float, along: float, side: str
-    ) -> tuple[float, float] | None:
-        """Запомнить зазор до границы. Вернуть, насколько он и ход вдоль неё изменились."""
+        self, track_id: int, gap: float, along: float, side: str, y: float
+    ) -> tuple[float, float, float] | None:
+        """Запомнить зазор до границы. Вернуть сдвиг зазора, хода вдоль и самого низа рамки."""
         for track in self._tracks:
             if track.track_id != track_id:
                 continue
             if track.side != side:
                 track.pose.clear()
                 track.side = side
-            track.pose.append((gap, along))
+            track.pose.append((gap, along, y))
             if len(track.pose) < POSE_MIN:
                 return None
             first = track.pose[0]
-            return gap - first[0], along - first[1]
+            return gap - first[0], along - first[1], y - first[2]
         return None
 
     def _best(

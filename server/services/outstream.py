@@ -18,8 +18,6 @@ _meter = Meter("outstream", exporter=store.export_metrics)
 # Выходной тик под видео с детектора (там же потолок VIDEO_FPS).
 FPS = 30
 _TICK = 1.0 / FPS
-# Шире этого в x264 не отдаём: несколько потоков 2K забивают кодировщик, плеер замирает.
-_MAX_WIDTH = 1280
 
 # session_id -> (jpeg, ts push на server, captured_at из источника)
 _latest: dict[str, tuple[bytes, float, float]] = {}
@@ -54,7 +52,7 @@ def stop(session_id: str) -> None:
 
 
 def standby(session_id: str) -> None:
-    """Чёрный кадр-заглушка: выходной поток уже опубликован, файл стартует позже."""
+    """Один кадр, чтобы путь уже был, когда плеер откроется. Паузы нет."""
     image = Image.new("RGB", (1280, 720), (0, 0, 0))
     buf = BytesIO()
     image.save(buf, format="JPEG", quality=70)
@@ -114,18 +112,10 @@ def _spawn(session_id: str) -> subprocess.Popen:
     return proc
 
 
-def _fit(jpeg: bytes) -> tuple[bytes, tuple[int, int]]:
-    """Кадр не шире _MAX_WIDTH. Смена размера на лету рвёт x264."""
+def _size(jpeg: bytes) -> tuple[int, int]:
+    """Ширина и высота. Смена размера на лету перезапускает ffmpeg."""
     with Image.open(BytesIO(jpeg)) as image:
-        width, height = image.size
-        if width <= _MAX_WIDTH:
-            return jpeg, (width, height)
-        target_w = _MAX_WIDTH
-        target_h = max(2, int(height * target_w / width) // 2 * 2)
-        fitted = image.convert("RGB").resize((target_w, target_h), Image.BILINEAR)
-    buf = BytesIO()
-    fitted.save(buf, format="JPEG", quality=75)
-    return buf.getvalue(), (target_w, target_h)
+        return image.size
 
 
 def _write_loop(session_id: str) -> None:
@@ -147,7 +137,8 @@ def _write_loop(session_id: str) -> None:
                 captured_at = frame[2]
                 if frame[0] is not source:
                     source = frame[0]
-                    last, current = _fit(source)
+                    last = source
+                    current = _size(source)
             if last is None or current is None:
                 time.sleep(_TICK)
                 continue

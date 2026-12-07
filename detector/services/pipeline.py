@@ -59,7 +59,7 @@ def _motion(lane, tracker, track_id: int, width: float, height: float, box):
     pose = lane_pose(lane, x, y)
     if pose is None:
         return None
-    delta = tracker.note_pose(track_id, pose[0], pose[1], pose[2])
+    delta = tracker.note_pose(track_id, pose[0], pose[1], pose[2], y)
     if delta is None:
         return None
-    return pose_risk(lane, x, y, delta[0], delta[1])
+    return pose_risk(lane, x, y, delta[0], delta[1], delta[2])

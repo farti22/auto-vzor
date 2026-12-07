@@ -81,6 +81,21 @@ class RibbonTest(unittest.TestCase):
         self.assertTrue(all(0.65 < x < 0.75 for x in found.right))
         self.assertEqual(len(found.left), _GRID)
 
+    def test_near_edge_stays_on_the_hood(self) -> None:
+        height, width = 100, 100
+        lane = np.zeros((height, width), dtype=bool)
+        road = np.zeros((height, width), dtype=bool)
+        for y in range(55, 85):
+            lane[y, 30] = True
+            lane[y, 70] = True
+            road[y, 31:70] = True
+        found = _ribbon(lane, road)
+        self.assertIsNotNone(found)
+        assert found is not None
+        self.assertAlmostEqual(found.bottom, 0.99, delta=0.02)
+        self.assertTrue(all(0.25 < x < 0.35 for x in found.left))
+        self.assertTrue(all(0.65 < x < 0.75 for x in found.right))
+
     def test_kink_does_not_survive_the_fit(self) -> None:
         left = np.full(24, 30.0)
         right = np.full(24, 70.0)

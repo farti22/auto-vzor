@@ -53,6 +53,39 @@ def in_lane(
     return left <= x <= right
 
 
+def in_outer_half(
+    bbox: tuple[float, float, float, float],
+    frame_w: float,
+    frame_h: float,
+    lane: Lane | None,
+) -> bool:
+    """Центр низа в полосе, но ближе к краю, чем к середине
+    """
+    if not in_lane(bbox, frame_w, frame_h, lane) or lane is None:
+        return False
+    x = (bbox[0] + bbox[2]) / 2 / frame_w
+    y = bbox[3] / frame_h
+    left, right = _edges(lane, y)
+    return abs(x - (left + right) / 2) > (right - left) / 4
+
+
+# Чуть ниже дальнего края машина ещё впереди. Борт начинается дальше, у капота.
+_AHEAD = 0.05
+
+
+def in_front(
+    bbox: tuple[float, float, float, float],
+    frame_w: float,
+    frame_h: float,
+    lane: Lane | None,
+) -> bool:
+    """Низ рамки у дальнего края
+    """
+    if lane is None or frame_w <= 0 or frame_h <= 0 or len(lane.left) < 2:
+        return False
+    return bbox[3] / frame_h < lane.top + _AHEAD
+
+
 # Ближе этого зазора сближение с границей уже считается попаданием. Доли кадра.
 _RAY = 0.5
 # Меньше этого зазора за окно считаем шумом рамки, не сближением.
@@ -85,19 +118,31 @@ def lane_pose(lane: Lane | None, x: float, y: float) -> tuple[float, float, str]
 
 
 def pose_risk(
-    lane: Lane | None, x: float, y: float, d_gap: float, d_along: float
+    lane: Lane | None,
+    x: float,
+    y: float,
+    d_gap: float,
+    d_along: float,
+    d_y: float | None = None,
 ) -> PointRisk | None:
-    """Стрелка: ход относительно границы. Риск только если зазор до неё сократился."""
+    """Стрелка: ход относительно границы. Риск, если зазор до неё сократился.
+
+    У дальней границы берём ход самого низа рамки.
+    """
     frame = _frame(lane, x, y)
     if frame is None:
         return None
     gap, _, side, tangent, outward = frame
     dx, dy, along_step = _step(side, tangent, outward, d_gap, d_along)
     inside = in_lane((x, y, x, y), 1.0, 1.0, lane)
+    if side == "front" and d_y is not None:
+        dy = d_y
+        approach = max(0.0, d_y)
+    else:
+        approach = _approach(gap, d_gap)
     speed = math.hypot(dx, dy)
     if speed < 1e-4:
         return PointRisk(dx=0.0, dy=0.0, degrees=0.0, risk=0.0, hits=inside)
-    approach = _approach(gap, d_gap)
     if approach < _CLOSE:
         approach = 0.0
     return PointRisk(
@@ -153,7 +198,9 @@ def _frame(
 
 
 def _side(lane: Lane, x: float, y: float) -> str:
-    if y < lane.top and lane.left[0] <= x <= lane.right[0]:
+    # У дальнего края объект ещё впереди, даже если он шире полосы.
+    # Боковая линия начинается ниже, когда объект уже рядом с капотом.
+    if y < lane.top + _AHEAD:
         return "front"
     y_on = min(max(y, lane.top), lane.bottom)
     left, right = _edges(lane, y_on)

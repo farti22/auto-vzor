@@ -93,12 +93,16 @@ class LevelTest(unittest.TestCase):
         track.level = 2
         track.sizes.append((0.1, 100))
         session.tracks[1] = track
-        engine.analyze(_frame("out", 1, 1.0, [_det(1, "vehicle", 80, 850, 100)]))
-        self.assertEqual(track.level, 2)
-        self.assertEqual(len(track.sizes), 1)
-        engine.analyze(_frame("out", 2, 1.1, [_det(1, "vehicle", 80, 850, 100)]))
-        self.assertEqual(track.level, 2)
-        engine.analyze(_frame("out", 3, 1.2, [_det(1, "vehicle", 80, 850, 100)]))
+        persist_k = DEFAULTS["analyzer.persist_k"]
+        for index in range(persist_k - 1):
+            engine.analyze(
+                _frame("out", index + 1, 1.0 + index * 0.1, [_det(1, "vehicle", 80, 850, 100)])
+            )
+            self.assertEqual(track.level, 2)
+            self.assertEqual(len(track.sizes), 1)
+        engine.analyze(
+            _frame("out", persist_k, 1.0 + (persist_k - 1) * 0.1, [_det(1, "vehicle", 80, 850, 100)])
+        )
         self.assertEqual(track.level, 1)
         self.assertEqual(len(track.sizes), 0)
 
@@ -150,6 +154,38 @@ class SituationTest(unittest.TestCase):
         events = self._feed("drift", samples)
         self.assertEqual([event.type for event in events], ["drift"])
         self.assertEqual(events[0].message, "Съезд к препятствию")
+
+    def test_lead_vehicle_closing_is_not_a_drift(self) -> None:
+        samples = [(i * 0.1, "vehicle", 500, 420, 80) for i in range(4)]
+        samples += [(0.5, "vehicle", 500, 780, 140), (0.6, "vehicle", 490, 820, 180)]
+        events = self._feed("front", samples)
+        self.assertFalse(any(event.type == "drift" for event in events))
+
+    def test_vehicle_closing_from_the_lane_edge(self) -> None:
+        events = self._feed(
+            "edge",
+            [(0.0, "vehicle", 700, 850, 100), (0.1, "vehicle", 710, 870, 130)],
+        )
+        kinds = [event.type for event in events]
+        self.assertEqual(kinds, ["sudden_appearance"])
+        self.assertEqual(events[0].message, "Машина вклинилась в полосу")
+
+    def test_vehicle_closing_in_the_middle_is_not_a_cut_in(self) -> None:
+        events = self._feed(
+            "middle",
+            [(0.0, "vehicle", 500, 850, 100), (0.1, "vehicle", 500, 870, 130)],
+        )
+        self.assertFalse(any(event.type == "sudden_appearance" for event in events))
+
+    def test_growth_at_the_edge_is_not_a_hard_brake(self) -> None:
+        heights = [100, 100, 100, 100, 140, 170, 200, 240]
+        samples = [
+            (i * 0.1, "vehicle", 700, 700 + height, height) for i, height in enumerate(heights)
+        ]
+        events = self._feed("edge-brake", samples)
+        kinds = [event.type for event in events]
+        self.assertIn("sudden_appearance", kinds)
+        self.assertNotIn("hard_brake", kinds)
 
     def test_hard_brake(self) -> None:
         heights = [100, 100, 100, 100, 140, 170, 200, 240]

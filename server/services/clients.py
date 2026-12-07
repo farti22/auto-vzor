@@ -36,7 +36,6 @@ def ensure_tables() -> None:
         CREATE TABLE IF NOT EXISTS api_keys (
             key_id TEXT PRIMARY KEY,
             client_id TEXT NOT NULL REFERENCES clients (client_id) ON DELETE CASCADE,
-            environment TEXT NOT NULL,
             name TEXT NOT NULL DEFAULT '',
             key_prefix TEXT NOT NULL,
             key_hash TEXT NOT NULL UNIQUE,
@@ -45,7 +44,8 @@ def ensure_tables() -> None:
         )
         """,
         "CREATE INDEX IF NOT EXISTS idx_api_keys_client ON api_keys (client_id)",
-        "CREATE INDEX IF NOT EXISTS idx_api_keys_hash ON api_keys (key_hash)",
+        "ALTER TABLE api_keys DROP COLUMN IF EXISTS environment",
+        "DROP INDEX IF EXISTS idx_api_keys_hash",
         """
         DO $$
         BEGIN
@@ -154,13 +154,12 @@ def create_key(client_id: str, name: str = "") -> CreatedApiKey:
         conn.execute(
             """
             INSERT INTO api_keys
-            (key_id, client_id, environment, name, key_prefix, key_hash, created_at)
-            VALUES (%s, %s, %s, %s, %s, %s, %s)
+            (key_id, client_id, name, key_prefix, key_hash, created_at)
+            VALUES (%s, %s, %s, %s, %s, %s)
             """,
             (
                 info.key_id,
                 info.client_id,
-                "",
                 info.name,
                 info.key_prefix,
                 _hash(raw),

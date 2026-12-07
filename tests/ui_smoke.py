@@ -38,9 +38,9 @@ at = AppTest.from_file("/tmp/sett_smoke.py")
 at.run()
 assert not at.exception, [str(e.value)[:200] for e in at.exception]
 
-# Сохранение: persist_k 3 -> 7
+# Сохранение: persist_k 6 -> 7
 widget = [w for w in at.number_input if w.key == "sett_analyzer.persist_k"][0]
-assert widget.value == 3, widget.value
+assert widget.value == 6, widget.value
 widget.set_value(7)
 at.run()
 [b for b in at.button if b.label == "Сохранить"][0].click()
@@ -53,14 +53,14 @@ print("save: persist_k=7 на server")
 [b for b in at.button if b.key == "rollback_analyzer.persist_k"][0].click()
 at.run()
 widget = [w for w in at.number_input if w.key == "sett_analyzer.persist_k"][0]
-assert widget.value == 3, widget.value
-print("rollback: виджет вернулся к дефолту 3")
+assert widget.value == 6, widget.value
+print("rollback: виджет вернулся к дефолту 6")
 
 # Полный сброс
 [b for b in at.button if b.label == "Сбросить всё к дефолту"][0].click()
 at.run()
 assert not at.exception, [str(e.value)[:200] for e in at.exception]
-assert current_settings()["analyzer.persist_k"] == 3
+assert current_settings()["analyzer.persist_k"] == 6
 print("reset all: server на дефолтах")
 
 # Страница Наблюдаемость (рендер-функция та же, что вызывает st.Page)

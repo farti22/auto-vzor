@@ -1,5 +1,6 @@
 # Полоса по маске TwinLite. Две линии дают ленту между ними.
 # Если линий нет, берём клин по зелёному перед капотом.
+# Ближний край всегда низ кадра: капот от него не отрывается.
 
 import logging
 import os
@@ -188,9 +189,37 @@ def follow(
     return (found if current is None else current), found, now
 
 
+def _to_hood(
+    ys: np.ndarray, left_x: np.ndarray, right_x: np.ndarray, height: int, width: int
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Доводим ленту до низа кадра. Маска часто кончается выше капота, а капот всегда там."""
+    near = float(height - 1)
+    if float(ys[-1]) >= near - 0.5:
+        return ys, left_x, right_x
+    n = min(len(ys), max(4, len(ys) // 3))
+    y0, y1 = float(ys[-n]), float(ys[-1])
+    span = y1 - y0
+    if span < 1:
+        lo, hi = float(left_x[-1]), float(right_x[-1])
+    else:
+        t = (near - y0) / span
+        lo = float(left_x[-n]) + (float(left_x[-1]) - float(left_x[-n])) * t
+        hi = float(right_x[-n]) + (float(right_x[-1]) - float(right_x[-n])) * t
+    if hi - lo < 1:
+        lo, hi = float(left_x[-1]), float(right_x[-1])
+    lo = min(max(lo, 0.0), float(width - 1))
+    hi = min(max(hi, lo + 1.0), float(width - 1))
+    return (
+        np.concatenate([ys, [near]]),
+        np.concatenate([left_x, [lo]]),
+        np.concatenate([right_x, [hi]]),
+    )
+
+
 def _lane_from(
     ys: np.ndarray, left_x: np.ndarray, right_x: np.ndarray, height: int, width: int
 ) -> Lane:
+    ys, left_x, right_x = _to_hood(ys, left_x, right_x, height, width)
     grid = np.linspace(float(ys[0]), float(ys[-1]), _GRID)
     edge_l = np.interp(grid, ys, left_x)
     edge_r = np.interp(grid, ys, right_x)
