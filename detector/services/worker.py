@@ -110,10 +110,16 @@ class _LaneSide:
         self._pending: tuple[int, object] | None = None
         self._lane: Lane | None = None
         self._png: bytes | None = None
+        self._cars: list[tuple[float, float, float, float]] = []
         self._thread = threading.Thread(target=self._loop, daemon=True)
 
     def start(self) -> None:
         self._thread.start()
+
+    def vehicles(self, cars: list[tuple[float, float, float, float]]) -> None:
+        """Последние рамки машин. Близкая машина спереди для полосы считается дорогой."""
+        with self._lock:
+            self._cars = cars
 
     def offer(self, frame_id: int, frame) -> None:
         with self._lock:
@@ -148,12 +154,16 @@ class _LaneSide:
                     continue
                 frame_id, frame = pending
                 seen = frame_id
+                with self._lock:
+                    cars = list(self._cars)
                 try:
                     started = time.perf_counter()
-                    found, mask = net.region(frame, want_mask=cfg.get("debug.twinlite"))
+                    found, mask = net.region(frame, want_mask=cfg.get("debug.twinlite"), cars=cars)
+                    if found is not None:
+                        lane, held, held_since = corridor_calib.follow(
+                            lane, held, found, held_since
+                        )
                     _meter.add("twinlite", (time.perf_counter() - started) * 1000)
-                    if found:
-                        lane, held, held_since = corridor_calib.follow(lane, held, found, held_since)
                     png = _png(mask) if mask is not None else None
                     with self._lock:
                         self._lane = lane
@@ -177,7 +187,7 @@ def _run(session: StartSession) -> None:
     lanes = _LaneSide(stop)
     lanes.start()
 
-    tracks = tracker.IoUTracker()
+    tracks = tracker.BotSort()
     frame_id = 0
     held_result: DetectionResult | None = None
     next_frame_at = 0.0
@@ -220,6 +230,13 @@ def _run(session: StartSession) -> None:
                             "skip_analyze": True,
                         }
                     )
+                lanes.vehicles(
+                    [
+                        (det.bbox.x1, det.bbox.y1, det.bbox.x2, det.bbox.y2)
+                        for det in result.detections
+                        if det.cls == "vehicle"
+                    ]
+                )
                 if captured_at > 0:
                     _meter.add("source_lag", (time.time() - captured_at) * 1000)
                 state.results[session.session_id] = result

@@ -1,6 +1,8 @@
 # Полоса по маске TwinLite. Две линии дают ленту между ними.
-# Если линий нет, берём клин по зелёному перед капотом.
-# Ближний край всегда низ кадра: капот от него не отрывается.
+# Зазор пары и скачок ограничены, иначе лента не сходится с рядами.
+# Нет двух линий: прямая трапеция по зелёному перед капотом. Выше зелёного не поднимаемся.
+# Верхние углы не разъезжаются оба относительно нижних: поворот выпускает одну сторону.
+# Машина перед серединой кадра тоже дорога, иначе дыра от неё стирает ленту.
 
 import logging
 import os
@@ -34,9 +36,12 @@ class LaneNet:
         self._device = os.environ.get("YOLO_DEVICE", "cpu")
 
     def region(
-        self, bgr: np.ndarray, want_mask: bool = False
+        self,
+        bgr: np.ndarray,
+        want_mask: bool = False,
+        cars: tuple[tuple[float, float, float, float], ...] | list[tuple[float, float, float, float]] = (),
     ) -> tuple[Lane | None, np.ndarray | None]:
-        """Края полосы. Если нужна маска, она тоже в ответе (BGRA)."""
+        """Края полосы. cars это рамки машин в пикселях кадра. Если нужна маска, она тоже в ответе."""
         model = self._net()
         if model is None:
             return None, None
@@ -51,7 +56,7 @@ class LaneNet:
         if road_m.size == 0:
             return None, None
         mask = _color_mask(road_m, lane_m, bgr.shape[1], bgr.shape[0]) if want_mask else None
-        return _ribbon(lane_m, road_m), mask
+        return _ribbon(lane_m, road_m, _scale_cars(cars, bgr.shape, road_m.shape)), mask
 
     def close(self) -> None:
         self._model = None
@@ -132,6 +137,29 @@ def _fit(left: np.ndarray, right: np.ndarray, min_width: float) -> tuple[np.ndar
     center = np.polyval(np.polyfit(t, (left + right) / 2, 2), t)
     width = np.maximum(np.polyval(np.polyfit(t, right - left, 1), t), min_width)
     return center - width / 2, center + width / 2
+
+
+def _keep_perspective(left: np.ndarray, right: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Верхние углы не разъезжаются оба относительно нижних.
+
+    Поворот выпускает одну сторону: вторая тогда внутри капота, это нормально.
+    Обе наружу: вдаль шире, чем у капота, перспектива сломана. Меньший вылет
+    снимаем с обеих сторон, одна становится вровень с низом.
+    """
+    if left.size < 2:
+        return left, right
+    left = left.astype(float, copy=True)
+    right = right.astype(float, copy=True)
+    near_l = float(left[-1])
+    near_r = float(right[-1])
+    for i in range(left.size - 1):
+        out_l = near_l - float(left[i])
+        out_r = float(right[i]) - near_r
+        if out_l > 0 and out_r > 0:
+            pull = min(out_l, out_r)
+            left[i] += pull
+            right[i] -= pull
+    return left, right
 
 
 def _edges_at(lane: Lane, ys: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -224,12 +252,54 @@ def _lane_from(
     edge_l = np.interp(grid, ys, left_x)
     edge_r = np.interp(grid, ys, right_x)
     edge_l, edge_r = _fit(edge_l, edge_r, width * 0.04)
+    edge_l, edge_r = _keep_perspective(edge_l, edge_r)
     return Lane(
         top=float(grid[0] / height),
         bottom=float(grid[-1] / height),
         left=[float(x / width) for x in edge_l],
         right=[float(x / width) for x in edge_r],
     )
+
+
+
+
+def _scale_cars(
+    cars: tuple[tuple[float, float, float, float], ...] | list[tuple[float, float, float, float]],
+    frame_shape: tuple[int, ...],
+    mask_shape: tuple[int, ...],
+) -> list[tuple[float, float, float, float]]:
+    """Рамки из пикселей кадра в координаты маски."""
+    if not cars:
+        return []
+    frame_h, frame_w = frame_shape[:2]
+    mask_h, mask_w = mask_shape[:2]
+    if frame_w <= 0 or frame_h <= 0:
+        return []
+    sx, sy = mask_w / frame_w, mask_h / frame_h
+    return [(x1 * sx, y1 * sy, x2 * sx, y2 * sy) for x1, y1, x2, y2 in cars]
+
+
+def _cars_as_road(
+    road: np.ndarray,
+    cars: tuple[tuple[float, float, float, float], ...] | list[tuple[float, float, float, float]],
+) -> np.ndarray:
+    """Машина, которая закрывает середину кадра, это дорога. Боковая машина дорогу не дорисовывает."""
+    if not cars:
+        return road
+    height, width = road.shape
+    center = width / 2
+    painted = None
+    for x1, y1, x2, y2 in cars:
+        left = int(np.clip(round(min(x1, x2)), 0, width - 1))
+        right = int(np.clip(round(max(x1, x2)), 0, width - 1))
+        top = int(np.clip(round(min(y1, y2)), 0, height - 1))
+        bottom = int(np.clip(round(max(y1, y2)), 0, height - 1))
+        if right <= left or bottom <= top or not left <= center <= right:
+            continue
+        if painted is None:
+            painted = road.copy()
+        painted[top : bottom + 1, left : right + 1] = True
+    return road if painted is None else painted
 
 
 def _road_between(road: np.ndarray, y: int, lo: float, hi: float) -> bool:
@@ -273,10 +343,39 @@ def _green_end(
     return end, tip_l, tip_r
 
 
-def _ribbon(lane: np.ndarray, road: np.ndarray) -> Lane | None:
-    """Лента по линиям. Если обеих нет, клин по зелёному."""
-    found = _marked(lane, road)
-    return found if found is not None else _unmarked(road)
+def _road_around_car(
+    road: np.ndarray,
+    cars: tuple[tuple[float, float, float, float], ...] | list[tuple[float, float, float, float]],
+) -> np.ndarray:
+    """Дыру от машины на уже видимом полу закрашиваем. Машина без пола вокруг полосой не становится."""
+    if not cars:
+        return road
+    height, width = road.shape
+    center = width / 2
+    cleaned = None
+    for x1, y1, x2, y2 in cars:
+        left = int(np.clip(round(min(x1, x2)), 0, width - 1))
+        right = int(np.clip(round(max(x1, x2)), 0, width - 1))
+        top = int(np.clip(round(min(y1, y2)), 0, height - 1))
+        bottom = int(np.clip(round(max(y1, y2)), 0, height - 1))
+        if right <= left or bottom <= top or not left <= center <= right:
+            continue
+        if cleaned is None:
+            cleaned = road.copy()
+        for y in range(top, bottom + 1):
+            outside = bool(road[y, :left].any() or road[y, right + 1 :].any())
+            cleaned[y, left : right + 1] = outside
+    return road if cleaned is None else cleaned
+
+
+def _ribbon(
+    lane: np.ndarray,
+    road: np.ndarray,
+    cars: tuple[tuple[float, float, float, float], ...] | list[tuple[float, float, float, float]] = (),
+) -> Lane | None:
+    """Лента по двум линиям. Одной линии или ни одной: трапеция по полу, не по машине."""
+    found = _marked(lane, _cars_as_road(road, cars))
+    return found if found is not None else _unmarked(_road_around_car(road, cars))
 
 
 def _line_at(row: np.ndarray, x: float, slack: int) -> bool:
@@ -363,6 +462,15 @@ def _marked(lane: np.ndarray, road: np.ndarray) -> Lane | None:
     return _lane_from(ys, left_x, right_x, height, width)
 
 
+def _hood_road(road: np.ndarray) -> bool:
+    """У капота по центру есть дорога. Боковой кусок зелёного своей полосой не становится."""
+    height, width = road.shape
+    half = max(1, int(width * cfg.get("lane.seed")))
+    x = width // 2
+    window = road[int(height * 0.6) :, max(0, x - half) : min(width, x + half + 1)]
+    return window.size > 0 and float(window.mean()) >= 0.25
+
+
 def _run_at(row: np.ndarray, x: int) -> tuple[float, float] | None:
     if not row[x]:
         return None
@@ -374,7 +482,6 @@ def _run_at(row: np.ndarray, x: int) -> tuple[float, float] | None:
 
 
 def _run_near(row: np.ndarray, x: float, slack: float) -> tuple[float, float] | None:
-    """Зелёный кусок вокруг x. Если x попал в короткий провал, берём ближайший."""
     i = int(np.clip(round(x), 0, row.size - 1))
     if row[i]:
         return _run_at(row, i)
@@ -387,57 +494,69 @@ def _run_near(row: np.ndarray, x: float, slack: float) -> tuple[float, float] | 
     return _run_at(row, j)
 
 
-def _floor_cap(y: int, height: int, width: int, far_y: float, far_w: float, near_w: float) -> float:
-    """Ширина клина: у капота одна полоса, к горизонту уже."""
-    t = (y / height - far_y) / (1.0 - far_y)
-    t = float(np.clip(t, 0.0, 1.0))
-    return width * (far_w + (near_w - far_w) * t)
+def _green_axis(road: np.ndarray) -> list[tuple[float, float, float]]:
+    """Строки зелёного от капота вверх: высота, середина, ширина. Выше зелёного не идём."""
+    height, width = road.shape
+    step = max(2.0, width * 0.03)
+    seed = width * float(cfg.get("lane.seed"))
+    bridge = max(3, int(round(height * cfg.get("lane.bridge"))))
+    far_limit = int(height * float(cfg.get("lane.floor_far")))
+    center = width / 2
+    max_jump = width * float(cfg.get("lane.max_width"))
+    samples: list[tuple[float, float, float]] = []
+    missed = 0
+    for y in range(height - 1, far_limit - 1, -1):
+        run = _run_near(road[y], center, seed if not samples else step)
+        if run is None:
+            if not samples:
+                continue
+            missed += 1
+            if missed > bridge:
+                break
+            continue
+        lo, hi = run
+        new_c = (lo + hi) / 2
+        if samples and abs(new_c - center) > max_jump:
+            missed += 1
+            if missed > bridge:
+                break
+            continue
+        center = new_c
+        samples.append((float(y), center, hi - lo))
+        missed = 0
+    return samples
 
 
 def _unmarked(road: np.ndarray) -> Lane | None:
-    """Коридор по зелёному, когда линий нет.
+    """Нет двух линий: прямая трапеция по зелёному перед капотом.
 
-    Узкое зелёное идём как края дороги.
-    Шире одной полосы не растягиваем: клин перед капотом, к горизонту уже.
+    Середина и ширина берутся у капота и у дальнего края зелёного, бока прямые.
+    Кривой контур по строкам не обводим. Выше зелёного трапецию не тянем.
     """
     height, width = road.shape
-    step = max(2.0, width * 0.03)
-    center = width / 2
-    far_y = cfg.get("lane.floor_far")
-    near_w = cfg.get("lane.max_width")
-    far_w = cfg.get("lane.far_width")
-    seed = cfg.get("lane.seed")
-    bridge = max(3, int(round(height * cfg.get("lane.bridge"))))
-    floor_y = int(height * far_y)
-    max_w = width * near_w
-    ys: list[float] = []
-    left_x: list[float] = []
-    right_x: list[float] = []
-    missed = 0
-    for y in range(height - 1, -1, -1):
-        run = _run_near(road[y], center, width * seed if not ys else step)
-        if run is not None:
-            lo, hi = run
-            if hi - lo > max_w:
-                if y < floor_y:
-                    break
-                cap = _floor_cap(y, height, width, far_y, far_w, near_w)
-                mid = min(max(center, lo + cap / 2), hi - cap / 2)
-                lo, hi = mid - cap / 2, mid + cap / 2
-            if hi - lo >= width * 0.04:
-                ys.append(float(y))
-                left_x.append(lo)
-                right_x.append(hi)
-                center = (lo + hi) / 2
-                missed = 0
-                continue
-        if not ys:
-            continue
-        missed += 1
-        if missed > bridge:
-            break
-    if len(ys) < 8 or ys[0] - ys[-1] < height * 0.045 or ys[0] < height * 0.6:
+    if width < 2 or not _hood_road(road):
         return None
-    return _lane_from(
-        np.array(ys[::-1]), np.array(left_x[::-1]), np.array(right_x[::-1]), height, width
+    samples = _green_axis(road)
+    if len(samples) < 8 or samples[0][0] - samples[-1][0] < height * 0.045:
+        return None
+    quarter = max(3, len(samples) // 4)
+    near, far = samples[:quarter], samples[-quarter:]
+    near_c = float(np.median([item[1] for item in near]))
+    far_c = float(np.median([item[1] for item in far]))
+    near_g = float(np.median([item[2] for item in near]))
+    far_g = float(np.median([item[2] for item in far]))
+    near_w = min(near_g, width * float(cfg.get("lane.max_width")))
+    far_cap = width * float(cfg.get("lane.far_width"))
+    far_w = min(far_g, far_cap, near_w) if near_g > near_w else min(far_g, near_w)
+    if near_w < width * 0.04 or far_w < width * 0.04:
+        return None
+    left, right = _keep_perspective(
+        np.array([(far_c - far_w / 2) / width, (near_c - near_w / 2) / width]),
+        np.array([(far_c + far_w / 2) / width, (near_c + near_w / 2) / width]),
+    )
+    return Lane(
+        top=samples[-1][0] / height,
+        bottom=samples[0][0] / height,
+        left=[float(x) for x in left],
+        right=[float(x) for x in right],
     )

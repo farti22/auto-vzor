@@ -64,13 +64,17 @@ def map_class(name: str) -> ObjectClass | None:
     return "obstacle"
 
 
-def predict(name: str, frame) -> list[tuple[str, float, tuple[float, float, float, float]]]:
+def predict(
+    name: str,
+    frame,
+    conf: float | None = None,
+) -> list[tuple[str, float, tuple[float, float, float, float]]]:
     result = load(name).predict(
         frame,
         verbose=False,
         device=DEVICE,
         imgsz=cfg.get("detector.yolo_imgsz"),
-        conf=cfg.get("detector.yolo_conf"),
+        conf=cfg.get("detector.yolo_conf") if conf is None else conf,
     )[0]
     found: list[tuple[str, float, tuple[float, float, float, float]]] = []
     if result.boxes is None:

@@ -1,28 +1,12 @@
-# TTC без калибровки камеры.
+# Продольный TTC без калибровки камеры, только для ближайшей машины, чей низ рамки уже в своей полосе.
 # Размер рамки s примерно 1/Z, значит 1/s линейно по времени.
 # tau = s/s_dot = -1/(b*s_now), где b - наклон прямой (Theil-Sen, устойчив к выбросам).
-# Считаем только по тому, как меняется размер рамки.
 
 from core.settings import cfg
+from services.slope import theil_sen_slope
 
 # История должна покрыть хотя бы этот интервал, иначе наклон шумный.
 _MIN_SPAN = 0.3
-
-
-def theil_sen_slope(xs: list[float], ys: list[float]) -> float | None:
-    """Медиана попарных наклонов; None, если точек < 2 или все x совпадают."""
-    if len(xs) < 2:
-        return None
-    slopes = []
-    for i in range(len(xs)):
-        for j in range(i + 1, len(xs)):
-            dt = xs[j] - xs[i]
-            if dt > 1e-6:
-                slopes.append((ys[j] - ys[i]) / dt)
-    if not slopes:
-        return None
-    slopes.sort()
-    return slopes[len(slopes) // 2]
 
 
 def scale_ttc(

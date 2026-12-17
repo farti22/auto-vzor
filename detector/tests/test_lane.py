@@ -6,7 +6,7 @@ import unittest
 import numpy as np
 
 from contracts.corridor import Lane
-from services.corridor_calib import _GRID, _fit, _ribbon, follow
+from services.corridor_calib import _GRID, _fit, _keep_perspective, _ribbon, follow
 
 
 def _band(shift: float = 0.0, top: float = 0.4, bottom: float = 1.0) -> Lane:
@@ -96,6 +96,27 @@ class RibbonTest(unittest.TestCase):
         self.assertTrue(all(0.25 < x < 0.35 for x in found.left))
         self.assertTrue(all(0.65 < x < 0.75 for x in found.right))
 
+    def test_both_top_corners_cannot_flare(self) -> None:
+        left = np.array([10.0, 30.0])
+        right = np.array([90.0, 70.0])
+        got_l, got_r = _keep_perspective(left, right)
+        self.assertAlmostEqual(got_l[0], 30.0)
+        self.assertAlmostEqual(got_r[0], 70.0)
+
+    def test_a_turn_may_open_one_side(self) -> None:
+        left = np.array([10.0, 30.0])
+        right = np.array([50.0, 70.0])
+        got_l, got_r = _keep_perspective(left, right)
+        self.assertAlmostEqual(got_l[0], 10.0)
+        self.assertAlmostEqual(got_r[0], 50.0)
+
+    def test_the_smaller_flare_is_removed_from_both_sides(self) -> None:
+        left = np.array([20.0, 30.0])
+        right = np.array([85.0, 70.0])
+        got_l, got_r = _keep_perspective(left, right)
+        self.assertAlmostEqual(got_l[0], 30.0)
+        self.assertAlmostEqual(got_r[0], 75.0)
+
     def test_kink_does_not_survive_the_fit(self) -> None:
         left = np.full(24, 30.0)
         right = np.full(24, 70.0)
@@ -122,15 +143,52 @@ class RibbonTest(unittest.TestCase):
         self.assertTrue(all(0.25 < x < 0.35 for x in found.left))
         self.assertTrue(all(0.65 < x < 0.75 for x in found.right))
 
-    def test_narrow_green_follows_its_edges(self) -> None:
+    def test_narrow_green_is_a_centered_trapezoid(self) -> None:
         road = np.zeros((100, 100), dtype=bool)
         road[30:100, 40:60] = True
         found = _ribbon(np.zeros_like(road), road)
         self.assertIsNotNone(found)
         assert found is not None
-        self.assertAlmostEqual(found.top, 0.30, delta=0.02)
+        self.assertEqual(len(found.left), 2)
+        self.assertAlmostEqual(found.top, 0.45, delta=0.02)
         self.assertTrue(all(0.36 < x < 0.44 for x in found.left))
         self.assertTrue(all(0.56 < x < 0.64 for x in found.right))
+
+    def test_trapezoid_stops_at_the_green(self) -> None:
+        road = np.zeros((100, 100), dtype=bool)
+        road[70:100, 30:70] = True
+        found = _ribbon(np.zeros_like(road), road)
+        self.assertIsNotNone(found)
+        assert found is not None
+        self.assertAlmostEqual(found.top, 0.70, delta=0.03)
+        self.assertGreater(found.top, 0.45)
+        self.assertTrue(all(0.26 < x < 0.74 for x in (*found.left, *found.right)))
+
+    def test_one_line_is_a_trapezoid(self) -> None:
+        lane = np.zeros((100, 100), dtype=bool)
+        road = np.ones((100, 100), dtype=bool)
+        lane[40:100, 30] = True
+        found = _ribbon(lane, road)
+        self.assertIsNotNone(found)
+        assert found is not None
+        self.assertEqual(len(found.left), 2)
+        self.assertAlmostEqual((found.left[-1] + found.right[-1]) / 2, 0.5, delta=0.02)
+
+    def test_crooked_green_stays_a_trapezoid(self) -> None:
+        road = np.zeros((100, 100), dtype=bool)
+        for y in range(60, 100):
+            shift = (y - 60) // 2
+            road[y, 20 + shift : 55 + shift] = True
+        found = _ribbon(np.zeros_like(road), road)
+        self.assertIsNotNone(found)
+        assert found is not None
+        self.assertEqual(len(found.left), 2)
+        self.assertAlmostEqual(found.top, 0.60, delta=0.03)
+        far = (found.left[0] + found.right[0]) / 2
+        near = (found.left[-1] + found.right[-1]) / 2
+        self.assertLess(far, near)
+        self.assertGreater(far, 0.30)
+        self.assertLess(near, 0.65)
 
     def test_wide_green_stays_a_short_wedge(self) -> None:
         found = _ribbon(np.zeros((100, 100), dtype=bool), np.ones((100, 100), dtype=bool))
@@ -211,6 +269,32 @@ class RibbonTest(unittest.TestCase):
         self.assertIsNotNone(found)
         assert found is not None
         self.assertAlmostEqual(found.top, 0.50, delta=0.02)
+
+
+    def test_car_without_a_road_is_not_the_lane(self) -> None:
+        blank = np.zeros((100, 100), dtype=bool)
+        self.assertIsNone(_ribbon(blank, blank, [(34, 40, 70, 98)]))
+
+    def test_floor_around_the_car_stays_wider_than_the_car(self) -> None:
+        road = np.ones((100, 100), dtype=bool)
+        road[50:95, 30:70] = False
+        found = _ribbon(np.zeros_like(road), road, [(30, 50, 70, 95)])
+        self.assertIsNotNone(found)
+        assert found is not None
+        self.assertGreater(found.right[-1] - found.left[-1], 0.45)
+
+    def test_car_in_front_does_not_erase_the_lane(self) -> None:
+        lane = np.zeros((100, 100), dtype=bool)
+        road = np.zeros((100, 100), dtype=bool)
+        for y in range(40, 100):
+            lane[y, 30] = True
+            lane[y, 70] = True
+        self.assertIsNone(_ribbon(lane, road))
+        found = _ribbon(lane, road, [(34, 50, 66, 98)])
+        self.assertIsNotNone(found)
+        assert found is not None
+        self.assertTrue(all(0.25 < x < 0.35 for x in found.left))
+        self.assertTrue(all(0.65 < x < 0.75 for x in found.right))
 
 
 if __name__ == "__main__":

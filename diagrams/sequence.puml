@@ -19,11 +19,11 @@ Server --> Client: Session (session_id, output_hls, output_webrtc)
 
 == Обработка кадра (цикл) ==
 Det -> Det: читатель: свежий кадр\n(дроп накопленного, темп источника)
-Det -> Det: YOLO predict (imgsz из настроек)\nIoU-трекер, re-ID потерянных
+Det -> Det: YOLO predict (imgsz из настроек)\nBoT-SORT на сессию, слабые рамки держат id
 Det -> Server: POST /frames (JSON DetectionResult + JPEG)
 Server -> Server: кэш последнего кадра
 Server -> Ana: POST /frames (DetectionResult)
-Ana -> Ana: область, угол к границе, TTC, уведомления\n(схема: diagrams/algorithm.puml)
+Ana -> Ana: своя полоса, ближайшая машина, TTC\n(схема: diagrams/algorithm.puml)
 Ana --> Server: [Event] (при повышении уровня)
 Server -> Server: события в Postgres\nPIL: рамки и баннеры
 Server -> MTX: ffmpeg, JPEG в H.264, RTSP {id}_out

@@ -7,7 +7,7 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
 
-from contracts.corridor import boundary_point, in_lane
+from contracts.corridor import AHEAD, SIDE, Lane, edges_at, in_lane
 from contracts.schemas import BBox, CLASS_LABEL, DetectionResult, Event
 
 ICON_DIR = Path(__file__).resolve().parent.parent / "assets" / "icons"
@@ -101,26 +101,73 @@ def _preview_result(result: DetectionResult, width: int, height: int) -> Detecti
     )
 
 
-def _corridor_outline(
-    draw: ImageDraw.ImageDraw,
-    image: Image.Image,
-    result: DetectionResult,
-) -> None:
-    lane = result.lane
-    if lane is None or len(lane.left) < 2:
-        return
+# Половинки TLC. Своя полоса остаётся жёлтым контуром поверх.
+_SIDE_COLOR = (70, 180, 230, 90)
+# Короткий кусок перед дальним краем: машины, которые лента ещё не захватила.
+_AHEAD_COLOR = (190, 90, 230, 100)
+
+
+def _rows(lane: Lane) -> list[tuple[float, float, float]]:
     span = lane.bottom - lane.top
     count = len(lane.left)
-    ys = [lane.top + span * i / (count - 1) for i in range(count)]
-    polygon = [(lane.left[i] * image.width, ys[i] * image.height) for i in range(count)]
-    polygon += [
-        (lane.right[i] * image.width, ys[i] * image.height) for i in range(count - 1, -1, -1)
+    return [
+        (lane.top + span * i / (count - 1), lane.left[i], lane.right[i]) for i in range(count)
     ]
+
+
+def _half_polygon(
+    rows: list[tuple[float, float, float]], width: int, height: int, side: str
+) -> list[tuple[float, float]]:
+    outer: list[tuple[float, float]] = []
+    inner: list[tuple[float, float]] = []
+    for y, left, right in rows:
+        band = (right - left) * SIDE
+        if side == "left":
+            outer.append((max(0.0, left - band) * width, y * height))
+            inner.append((left * width, y * height))
+        else:
+            inner.append((right * width, y * height))
+            outer.append((min(1.0, right + band) * width, y * height))
+    return outer + inner[::-1]
+
+
+def _ahead_polygon(lane: Lane, width: int, height: int) -> list[tuple[float, float]] | None:
+    y = max(0.0, lane.top - AHEAD)
+    if y >= lane.top:
+        return None
+    left, right = edges_at(lane, y)
+    if right - left < 0.02:
+        return None
+    return [
+        (left * width, y * height),
+        (right * width, y * height),
+        (lane.right[0] * width, lane.top * height),
+        (lane.left[0] * width, lane.top * height),
+    ]
+
+
+def _corridor_outline(image: Image.Image, result: DetectionResult) -> Image.Image:
+    lane = result.lane
+    if lane is None or len(lane.left) < 2 or len(lane.left) != len(lane.right):
+        return image
+    rows = _rows(lane)
+    overlay = Image.new("RGBA", image.size, (0, 0, 0, 0))
+    odraw = ImageDraw.Draw(overlay)
+    for side in ("left", "right"):
+        odraw.polygon(_half_polygon(rows, image.width, image.height, side), fill=_SIDE_COLOR)
+    ahead = _ahead_polygon(lane, image.width, image.height)
+    if ahead is not None:
+        odraw.polygon(ahead, fill=_AHEAD_COLOR)
+    image = Image.alpha_composite(image, overlay)
+    draw = ImageDraw.Draw(image)
+    polygon = [(left * image.width, y * image.height) for y, left, _right in rows]
+    polygon += [(right * image.width, y * image.height) for y, _left, right in reversed(rows)]
     draw.line([*polygon, polygon[0]], fill=(255, 210, 0, 230), width=2)
+    return image
 
 
 def _foot_points(draw: ImageDraw.ImageDraw, image: Image.Image, result: DetectionResult) -> None:
-    """Точка, по которой решается in_lane: низ рамки по центру."""
+    """Цвет точки: низ рамки входит в полосу. Сама точка рисуется по центру низа."""
     for detection in result.detections:
         box = (detection.bbox.x1, detection.bbox.y1, detection.bbox.x2, detection.bbox.y2)
         cx = (box[0] + box[2]) / 2
@@ -134,50 +181,6 @@ def _foot_points(draw: ImageDraw.ImageDraw, image: Image.Image, result: Detectio
         draw.ellipse((cx - radius, foot - radius, cx + radius, foot + radius), fill=color)
 
 
-def _risk_color(risk: float) -> tuple[int, int, int, int]:
-    """0 вдоль полосы (зелёный), 1 в нашу сторону (красный)."""
-    t = min(1.0, max(0.0, risk))
-    return (
-        int(80 + (230 - 80) * t),
-        int(200 + (50 - 200) * t),
-        int(80 + (50 - 80) * t),
-        255,
-    )
-
-
-def _risk_lines(
-    draw: ImageDraw.ImageDraw,
-    image: Image.Image,
-    result: DetectionResult,
-    font: ImageFont.ImageFont,
-) -> None:
-    """Отрезок от низа рамки до границы полосы. Цвет показывает, сближается точка или нет."""
-    lane = result.lane
-    if lane is None or image.width <= 0 or image.height <= 0:
-        return
-    for detection in result.detections:
-        x = (detection.bbox.x1 + detection.bbox.x2) / 2
-        y = detection.bbox.y2
-        end = boundary_point(lane, x / image.width, y / image.height)
-        if end is None:
-            continue
-        x2, y2 = end[0] * image.width, end[1] * image.height
-        if abs(x2 - x) + abs(y2 - y) < 2:
-            continue
-        level = detection.risk.risk if detection.risk is not None else 0.0
-        color = _risk_color(level)
-        draw.line((x, y, x2, y2), fill=color, width=3)
-        radius = 4
-        draw.ellipse((x2 - radius, y2 - radius, x2 + radius, y2 + radius), fill=color)
-        if detection.risk is None:
-            continue
-        label = f"{detection.risk.degrees:.0f}°"
-        label_x = x2 + 6 if x2 >= x else x2 - 28
-        draw.text(
-            (min(max(2, label_x), image.width - 36), max(2, y2 - 8)), label, fill=color, font=font
-        )
-
-
 def _blend_twinlite(image: Image.Image, payload: bytes) -> Image.Image:
     """Сырая маска TwinLiteNet+ (BGRA PNG) поверх кадра, полупрозрачная."""
     mask = Image.open(BytesIO(payload)).convert("RGBA")
@@ -187,19 +190,9 @@ def _blend_twinlite(image: Image.Image, payload: bytes) -> Image.Image:
 
 
 def _perf_lines(perf: dict) -> list[str]:
-    """Строки поверх кадра: FPS, лаг от источника, этапы в мс."""
+    """Строка поверх кадра: FPS и число треков. Время этапов смотрят в метриках."""
     return [
-        (
-            f"{perf.get('fps', 0):.1f} FPS  "
-            f"lag {perf.get('lag_ms', 0):.0f}  "
-            f"tracks {int(perf.get('tracks', 0))}"
-        ),
-        (
-            f"yolo {perf.get('yolo_ms', 0):.0f}  "
-            f"net {perf.get('net_ms', 0):.0f}  "
-            f"an {perf.get('analyzer_ms', 0):.0f}  "
-            f"draw {perf.get('draw_ms', 0):.0f}"
-        ),
+        f"{perf.get('fps', 0):.1f} FPS  tracks {int(perf.get('tracks', 0))}",
     ]
 
 
@@ -240,7 +233,6 @@ def compose(
     show_boxes: bool = True,
     show_lane: bool = False,
     show_twinlite: bool = False,
-    show_risk: bool = False,
     show_perf: bool = False,
     perf: dict | None = None,
     twinlite_img: bytes | None = None,
@@ -252,7 +244,6 @@ def compose(
     draw = ImageDraw.Draw(image)
     label_font = _font(15)
     label_bold = _font(15, bold=True)
-    debug_font = _font(12)
     perf_font = _font(22)
     event_font, event_debug_font, debug_bold, icon_h, banner_pad = _banner_style(image.width)
     top = 12
@@ -261,7 +252,8 @@ def compose(
         top += 8
         draw = ImageDraw.Draw(image)
     if show_lane:
-        _corridor_outline(draw, image, result)
+        image = _corridor_outline(image, result)
+        draw = ImageDraw.Draw(image)
 
     alert_tracks = {event.track_id for event in events}
     if show_boxes:
@@ -284,8 +276,6 @@ def compose(
 
     if show_lane:
         _foot_points(draw, image, result)
-    if show_risk:
-        _risk_lines(draw, image, result, debug_font)
 
     # Уведомления сверху по центру: полупрозрачный баннер, значок + текст + debug-строка.
     # Свежее ближе к верхнему краю.

@@ -2,8 +2,9 @@
 
 import time
 
-from contracts.corridor import Lane, lane_pose, pose_risk
+from contracts.corridor import Lane
 from contracts.schemas import BBox, Detection, DetectionResult, StartSession
+from core.settings import cfg
 from services import tracker as tracker_mod
 from services import yolo
 
@@ -12,13 +13,13 @@ def detect(
     session: StartSession,
     frame,
     frame_id: int,
-    tracker: tracker_mod.IoUTracker,
+    tracker: tracker_mod.BotSort,
     lane: Lane | None,
     captured_at: float = 0.0,
 ) -> DetectionResult:
     started = time.perf_counter()
-    raw = yolo.predict(session.model, frame)
-    linked = tracker.update([item[2] for item in raw])
+    show = cfg.get("detector.yolo_conf")
+    raw = yolo.predict(session.model, frame, conf=min(show, tracker.low))
     height, width = frame.shape[:2]
     detections = [
         Detection(
@@ -26,9 +27,9 @@ def detect(
             cls=cls,
             conf=conf,
             bbox=BBox(x1=bbox[0], y1=bbox[1], x2=bbox[2], y2=bbox[3]),
-            risk=_motion(lane, tracker, track_id, width, height, bbox),
         )
-        for track_id, (cls, conf, bbox) in zip(linked, raw)
+        for track_id, cls, conf, bbox in tracker.update(frame, raw)
+        if conf >= show
     ]
     now = time.time()
     return DetectionResult(
@@ -44,22 +45,3 @@ def detect(
         yolo_ms=(time.perf_counter() - started) * 1000,
         captured_at=captured_at or now,
     )
-
-
-def _foot(
-    box: tuple[float, float, float, float], width: float, height: float
-) -> tuple[float, float]:
-    return (box[0] + box[2]) / 2 / width, box[3] / height
-
-
-def _motion(lane, tracker, track_id: int, width: float, height: float, box):
-    if width <= 0 or height <= 0:
-        return None
-    x, y = _foot(box, width, height)
-    pose = lane_pose(lane, x, y)
-    if pose is None:
-        return None
-    delta = tracker.note_pose(track_id, pose[0], pose[1], pose[2], y)
-    if delta is None:
-        return None
-    return pose_risk(lane, x, y, delta[0], delta[1], delta[2])

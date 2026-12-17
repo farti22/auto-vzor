@@ -1,9 +1,9 @@
-# Сценарии машины уровней и ситуаций. Без YOLO и сети.
+# Ближайшая машина в полосе и присутствие человека. Без YOLO и сети.
 # Запуск: PYTHONPATH=analyzer:. python analyzer/tests/test_engine.py
 
 import unittest
 
-from contracts.corridor import Lane, PointRisk
+from contracts.corridor import Lane
 from contracts.schemas import BBox, Detection, DetectionResult
 from contracts.settings import DEFAULTS
 from services import engine
@@ -19,18 +19,15 @@ def _det(track_id: int, cls: str, cx: float, y2: float, height: float) -> Detect
 
 
 LANE = Lane(top=0.5, bottom=1.0, left=[0.28, 0.15], right=[0.72, 0.85])
-
-
-def _outside(hits: bool) -> Detection:
-    det = _det(1, "vehicle", 80, 850, 100)
-    det.risk = PointRisk(
-        dx=-0.04, dy=0.0, degrees=90 if hits else 0, risk=1 if hits else 0, hits=hits
-    )
-    return det
+STRAIGHT = Lane(top=0.4, bottom=1.0, left=[0.4, 0.4], right=[0.6, 0.6])
 
 
 def _frame(
-    session: str, frame_id: int, timestamp: float, detections: list[Detection]
+    session: str,
+    frame_id: int,
+    timestamp: float,
+    detections: list[Detection],
+    lane: Lane = LANE,
 ) -> DetectionResult:
     return DetectionResult(
         session_id=session,
@@ -41,7 +38,7 @@ def _frame(
         frame_h=1000,
         detections=detections,
         corridor_ready=True,
-        lane=LANE,
+        lane=lane,
     )
 
 
@@ -49,12 +46,36 @@ class TtcGateTest(unittest.TestCase):
     def setUp(self) -> None:
         engine._sessions.clear()
 
-    def test_only_vector_into_lane_keeps_sizes(self) -> None:
+    def test_only_the_nearest_vehicle_keeps_sizes(self) -> None:
         for index in range(4):
-            engine.analyze(_frame("side", index, index * 0.1, [_outside(True)]))
-            engine.analyze(_frame("pass", index, index * 0.1, [_outside(False)]))
-        self.assertGreater(len(engine._sessions["side"].tracks[1].sizes), 0)
-        self.assertEqual(len(engine._sessions["pass"].tracks[1].sizes), 0)
+            engine.analyze(
+                _frame(
+                    "pair",
+                    index,
+                    index * 0.1,
+                    [
+                        _det(1, "vehicle", 500, 800, 80),
+                        _det(2, "vehicle", 500, 800, 160),
+                        _det(3, "vehicle", 200, 800, 200),
+                    ],
+                    STRAIGHT,
+                )
+            )
+        tracks = engine._sessions["pair"].tracks
+        self.assertEqual(len(tracks[1].sizes), 0)
+        self.assertGreater(len(tracks[2].sizes), 0)
+        self.assertEqual(len(tracks[3].sizes), 0)
+
+    def test_box_entering_from_the_right_is_in_the_lane(self) -> None:
+        for index in range(4):
+            engine.analyze(
+                _frame("enter", index, index * 0.1, [_det(1, "vehicle", 620, 800, 100)], STRAIGHT)
+            )
+        self.assertGreater(len(engine._sessions["enter"].tracks[1].sizes), 0)
+
+    def test_above_the_far_edge_is_not_a_target(self) -> None:
+        engine.analyze(_frame("far", 0, 0.0, [_det(1, "vehicle", 500, 300, 40)], STRAIGHT))
+        self.assertEqual(len(engine._sessions["far"].tracks[1].sizes), 0)
 
 
 class LevelTest(unittest.TestCase):
@@ -107,95 +128,115 @@ class LevelTest(unittest.TestCase):
         self.assertEqual(len(track.sizes), 0)
 
 
-class SituationTest(unittest.TestCase):
+class PresenceTest(unittest.TestCase):
     def setUp(self) -> None:
         engine._sessions.clear()
 
-    def _feed(self, session: str, samples: list[tuple[float, str, float, float, float]]) -> list:
+    def _feed(self, session: str, samples: list[tuple[str, float, float, float]]) -> list:
         events = []
-        for index, (timestamp, cls, cx, y2, height) in enumerate(samples):
+        for index, (cls, cx, y2, height) in enumerate(samples):
             events.extend(
-                engine.analyze(_frame(session, index, timestamp, [_det(1, cls, cx, y2, height)]))
+                engine.analyze(
+                    _frame(session, index, index * 0.1, [_det(1, cls, cx, y2, height)], STRAIGHT)
+                )
             )
         return events
 
-    def test_person_appearing_close(self) -> None:
-        events = self._feed(
-            "person", [(0.0, "person", 500, 800, 180), (0.1, "person", 500, 810, 190)]
-        )
+    def test_person_in_the_lane_warns_once(self) -> None:
+        events = self._feed("person", [("person", 500, 800, 180)] * DEFAULTS["analyzer.persist_k"])
         self.assertEqual([event.type for event in events], ["sudden_appearance"])
         self.assertEqual(events[0].message, "Человек на дороге")
 
-    def test_lead_vehicle_is_not_a_cut_in(self) -> None:
-        events = self._feed(
-            "lead", [(0.0, "vehicle", 500, 800, 120), (0.1, "vehicle", 500, 810, 130)]
-        )
+    def test_one_obstacle_frame_is_silent(self) -> None:
+        events = self._feed("flash", [("obstacle", 500, 800, 80)])
         self.assertEqual(events, [])
 
-    def test_person_approaching_from_far_is_not_sudden(self) -> None:
-        samples = [(i * 0.1, "person", 500, 550, 40) for i in range(3)]
-        samples += [(0.4, "person", 500, 800, 160), (0.5, "person", 500, 820, 180)]
-        events = self._feed("far", samples)
-        self.assertFalse(any(event.type == "sudden_appearance" for event in events))
-
-    def test_vehicle_cut_in(self) -> None:
-        samples = [(i * 0.1, "vehicle", 80, 850, 100) for i in range(3)]
-        samples += [(0.4, "vehicle", 450, 850, 110), (0.5, "vehicle", 470, 860, 120)]
-        events = self._feed("cut", samples)
-        kinds = [event.type for event in events]
-        self.assertIn("sudden_appearance", kinds)
-        self.assertNotIn("drift", kinds)
-        sudden = next(event for event in events if event.type == "sudden_appearance")
-        self.assertEqual(sudden.message, "Машина вклинилась в полосу")
-
-    def test_drift_toward_roadside_vehicle(self) -> None:
-        samples = [(i * 0.1, "vehicle", 160, 850, 100) for i in range(3)]
-        samples += [(0.4, "vehicle", 230, 860, 112), (0.5, "vehicle", 250, 870, 124)]
-        events = self._feed("drift", samples)
-        self.assertEqual([event.type for event in events], ["drift"])
-        self.assertEqual(events[0].message, "Съезд к препятствию")
-
-    def test_lead_vehicle_closing_is_not_a_drift(self) -> None:
-        samples = [(i * 0.1, "vehicle", 500, 420, 80) for i in range(4)]
-        samples += [(0.5, "vehicle", 500, 780, 140), (0.6, "vehicle", 490, 820, 180)]
-        events = self._feed("front", samples)
-        self.assertFalse(any(event.type == "drift" for event in events))
-
-    def test_vehicle_closing_from_the_lane_edge(self) -> None:
-        events = self._feed(
-            "edge",
-            [(0.0, "vehicle", 700, 850, 100), (0.1, "vehicle", 710, 870, 130)],
-        )
-        kinds = [event.type for event in events]
-        self.assertEqual(kinds, ["sudden_appearance"])
-        self.assertEqual(events[0].message, "Машина вклинилась в полосу")
-
-    def test_vehicle_closing_in_the_middle_is_not_a_cut_in(self) -> None:
-        events = self._feed(
-            "middle",
-            [(0.0, "vehicle", 500, 850, 100), (0.1, "vehicle", 500, 870, 130)],
-        )
-        self.assertFalse(any(event.type == "sudden_appearance" for event in events))
-
-    def test_growth_at_the_edge_is_not_a_hard_brake(self) -> None:
-        heights = [100, 100, 100, 100, 140, 170, 200, 240]
-        samples = [
-            (i * 0.1, "vehicle", 700, 700 + height, height) for i, height in enumerate(heights)
+    def test_obstacle_gap_does_not_add_up(self) -> None:
+        events = [
+            *engine.analyze(
+                _frame("blink", 0, 0.0, [_det(1, "obstacle", 500, 800, 80)], STRAIGHT)
+            ),
+            *engine.analyze(_frame("blink", 1, 0.1, [], STRAIGHT)),
         ]
-        events = self._feed("edge-brake", samples)
-        kinds = [event.type for event in events]
-        self.assertIn("sudden_appearance", kinds)
-        self.assertNotIn("hard_brake", kinds)
+        for index in range(DEFAULTS["analyzer.persist_k"] - 1):
+            events.extend(
+                engine.analyze(
+                    _frame(
+                        "blink",
+                        index + 2,
+                        0.2 + index * 0.1,
+                        [_det(1, "obstacle", 500, 800, 80)],
+                        STRAIGHT,
+                    )
+                )
+            )
+        self.assertEqual(events, [])
 
-    def test_hard_brake(self) -> None:
-        heights = [100, 100, 100, 100, 140, 170, 200, 240]
-        samples = [
-            (i * 0.1, "vehicle", 500, 700 + height, height) for i, height in enumerate(heights)
-        ]
-        events = self._feed("brake", samples)
-        brakes = [event for event in events if event.type == "hard_brake"]
-        self.assertEqual(len(brakes), 1)
-        self.assertIn("резко тормозит", brakes[0].message)
+    def test_obstacle_in_the_lane_warns_once(self) -> None:
+        events = self._feed("box", [("obstacle", 500, 800, 80)] * DEFAULTS["analyzer.persist_k"])
+        self.assertEqual([event.type for event in events], ["sudden_appearance"])
+        self.assertEqual(events[0].message, "Препятствие в полосе")
+
+    def test_person_beside_the_lane_is_silent(self) -> None:
+        events = self._feed("side", [("person", 200, 800, 180)] * 3)
+        self.assertEqual(events, [])
+
+    def _close(self, session: str, frames: int, start: int = 0, t0: float = 0.0) -> list:
+        events = []
+        for step in range(frames):
+            index = start + step
+            cx = 730 - index * 8
+            events.extend(
+                engine.analyze(
+                    _frame(
+                        session,
+                        index,
+                        t0 + index * 0.1,
+                        [_det(1, "vehicle", cx, 800, 100)],
+                        STRAIGHT,
+                    )
+                )
+            )
+        return events
+
+    def test_short_cut_in_is_silent(self) -> None:
+        self.assertEqual(self._close("short", 4), [])
+
+    def test_cut_in_gap_does_not_add_up(self) -> None:
+        events = self._close("blink-cut", 4)
+        events.extend(engine.analyze(_frame("blink-cut", 4, 0.4, [], STRAIGHT)))
+        events.extend(self._close("blink-cut", 4, start=5, t0=0.0))
+        self.assertEqual(events, [])
+
+    def test_car_closing_from_the_side_lane_warns_once(self) -> None:
+        events = self._close("cut", 10)
+        self.assertEqual([event.type for event in events], ["encroaching"])
+        self.assertIn("TLC", events[0].message)
+        again = engine.analyze(
+            _frame("cut", 10, 1.0, [_det(1, "vehicle", 730 - 10 * 8, 800, 100)], STRAIGHT)
+        )
+        self.assertEqual(again, [])
+
+    def test_passing_a_car_in_its_lane_is_silent(self) -> None:
+        events = []
+        for index, half in enumerate(range(30, 99, 7)):
+            det = _det(1, "vehicle", 700, 800, 100)
+            det.bbox.x1 = 700 - half
+            det.bbox.x2 = 700 + half
+            events.extend(
+                engine.analyze(_frame("pass", index, index * 0.1, [det], STRAIGHT))
+            )
+        self.assertEqual(events, [])
+
+    def test_car_holding_the_side_lane_is_silent(self) -> None:
+        events = []
+        for index in range(4):
+            events.extend(
+                engine.analyze(
+                    _frame("hold", index, index * 0.1, [_det(1, "vehicle", 700, 800, 100)], STRAIGHT)
+                )
+            )
+        self.assertEqual(events, [])
 
     def test_missing_track_is_forgotten(self) -> None:
         session = engine._sessions.setdefault("gone", engine._Session())

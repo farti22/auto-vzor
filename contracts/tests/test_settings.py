@@ -34,14 +34,12 @@ class ValidateTest(unittest.TestCase):
                 "debug.lane": True,
                 "debug.boxes": False,
                 "debug.twinlite": 1,
-                "debug.risk": "false",
                 "debug.perf": True,
             }
         )
         self.assertIs(values["debug.lane"], True)
         self.assertIs(values["debug.boxes"], False)
         self.assertIs(values["debug.twinlite"], True)
-        self.assertIs(values["debug.risk"], False)
         self.assertIs(values["debug.perf"], True)
 
     def test_bool_param_garbage_rejected(self) -> None:

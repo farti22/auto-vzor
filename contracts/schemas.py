@@ -4,9 +4,10 @@ from typing import Literal
 
 from pydantic import BaseModel
 
-from contracts.corridor import Lane, PointRisk
+from contracts.corridor import Lane
 
 ObjectClass = Literal["person", "vehicle", "obstacle"]
+# sudden_appearance, hard_brake, drift остаются: так архив читает уже записанные события.
 EventType = Literal[
     "sudden_appearance",
     "hard_brake",
@@ -14,6 +15,7 @@ EventType = Literal[
     "attention",
     "approaching",
     "collision_risk",
+    "encroaching",
 ]
 Source = Literal["file", "stream"]
 
@@ -40,8 +42,6 @@ class Detection(BaseModel):
     cls: ObjectClass
     conf: float
     bbox: BBox
-    # Вектор низа рамки. Пусто, пока нет предыдущего кадра или полосы.
-    risk: PointRisk | None = None
 
 
 class DetectionResult(BaseModel):

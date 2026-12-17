@@ -17,7 +17,7 @@ log = logging.getLogger("frames")
 _meter = Meter("server", exporter=store.export_metrics)
 last: dict[str, DetectionResult] = {}
 previews: dict[str, bytes] = {}
-# session_id -> входящий FPS (EMA) и длительность прошлой отрисовки.
+# session_id -> входящий FPS (EMA).
 _perf: dict[str, dict[str, float]] = {}
 _session = requests.Session()
 
@@ -28,8 +28,6 @@ class _PaintJob:
     preview: bytes
     twinlite: bytes
     accepted_at: float
-    net_ms: float
-    analyzer_ms: float
 
 
 _lock = threading.Lock()
@@ -38,7 +36,7 @@ _workers: dict[str, threading.Thread] = {}
 
 
 def _tick_perf(session_id: str, now: float) -> dict[str, float]:
-    state = _perf.setdefault(session_id, {"last_ts": 0.0, "fps": 0.0, "draw_ms": 0.0})
+    state = _perf.setdefault(session_id, {"last_ts": 0.0, "fps": 0.0})
     prev = state["last_ts"]
     if prev > 0:
         dt = now - prev
@@ -87,8 +85,6 @@ def accept(result: DetectionResult, preview: bytes, twinlite: bytes = b"") -> li
                 preview=preview,
                 twinlite=twinlite,
                 accepted_at=accepted_at,
-                net_ms=net_ms,
-                analyzer_ms=analyzer_ms,
             )
         )
     return events
@@ -125,22 +121,9 @@ def _paint(job: _PaintJob) -> None:
     recent = store.list_events(result.session_id, since=result.timestamp - 3)
     show_perf = cfg.get("debug.perf")
     perf = None
-    # Лаг до экрана: от чтения источника до момента отрисовки.
-    lag_ms = (
-        (time.time() - result.captured_at) * 1000 if result.captured_at > 0 else 0.0
-    )
     if show_perf:
         state = _perf.get(result.session_id) or _tick_perf(result.session_id, job.accepted_at)
-        perf = {
-            "fps": state["fps"],
-            "lag_ms": lag_ms,
-            "yolo_ms": result.yolo_ms,
-            "net_ms": job.net_ms,
-            "analyzer_ms": job.analyzer_ms,
-            "draw_ms": state["draw_ms"],
-            "tracks": len(result.detections),
-        }
-    draw_started = time.perf_counter()
+        perf = {"fps": state["fps"], "tracks": len(result.detections)}
     picture = render.compose(
         job.preview,
         result,
@@ -148,13 +131,10 @@ def _paint(job: _PaintJob) -> None:
         show_boxes=cfg.get("debug.boxes"),
         show_lane=cfg.get("debug.lane"),
         show_twinlite=cfg.get("debug.twinlite"),
-        show_risk=cfg.get("debug.risk"),
         show_perf=show_perf,
         perf=perf,
         twinlite_img=job.twinlite or None,
     )
-    if show_perf:
-        _perf[result.session_id]["draw_ms"] = (time.perf_counter() - draw_started) * 1000
     previews[result.session_id] = picture
     outstream.push(result.session_id, picture, captured_at=result.captured_at)
     _meter.add("store+render+push", (time.perf_counter() - started) * 1000)

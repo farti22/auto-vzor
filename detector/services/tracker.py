@@ -1,124 +1,39 @@
-# Трекер держит track_id между кадрами.
-# Сравниваем с предсказанной позицией (последний сдвиг), на пересечении id не прыгают.
-# Пропавший трек ещё MAX_LOST кадров экстраполируется и может вернуться со старым id.
+# BoT-SORT на сессию. Состояние не лежит в общей модели YOLO.
+# Слабая рамка может удержать id, но наружу уходит детекция этого кадра, не предсказание фильтра.
+# Новый объект после первого кадра сессии виден со второго разбора: так BoT-SORT подтверждает трек.
 
-from collections import deque
-from dataclasses import dataclass, field
+import numpy as np
+from ultralytics.engine.results import Boxes
+from ultralytics.trackers.bot_sort import BOTSORT
+from ultralytics.utils import YAML, IterableSimpleNamespace
+from ultralytics.utils.checks import check_yaml
 
-MATCH_IOU = 0.3
-REID_IOU = 0.2
-MAX_LOST = 15
-# Ход точки копим по окну. От одного кадра стрелка дёргается, рамка шумит.
-POSE_KEEP = 12
-POSE_MIN = 4
-
-
-@dataclass(eq=False)
-class Track:
-    track_id: int
-    bbox: tuple[float, float, float, float]
-    prev: tuple[float, float, float, float] | None = None
-    lost: int = 0  # кадров с момента последнего совпадения
-    pose: deque = field(default_factory=lambda: deque(maxlen=POSE_KEEP))
-    side: str = ""
-
-    def predicted(self) -> tuple[float, float, float, float]:
-        """Куда объект скорее всего сдвинулся: bbox + (bbox - prev)."""
-        if self.prev is None:
-            return self.bbox
-        return tuple(b + (b - p) for b, p in zip(self.bbox, self.prev))
-
-    def advance(self) -> None:
-        """Кадр без детекции: возраст +1, позиция экстраполируется тем же сдвигом."""
-        self.prev, self.bbox = self.bbox, self.predicted()
-        self.lost += 1
+Detection = tuple[str, float, tuple[float, float, float, float]]
+Tracked = tuple[int, str, float, tuple[float, float, float, float]]
 
 
-class IoUTracker:
+class BotSort:
     def __init__(self) -> None:
-        self._next_id = 1
-        self._tracks: list[Track] = []
+        cfg = IterableSimpleNamespace(**YAML.load(check_yaml("botsort.yaml")))
+        self.low = float(cfg.track_low_thresh)
+        self._tracker = BOTSORT(cfg)
 
-    def update(self, boxes: list[tuple[float, float, float, float]]) -> list[int]:
-        """id в том же порядке, что и рамки."""
-        assigned: list[Track] = []
-        linked: list[int] = []
-        for box in boxes:
-            # Сначала живые треки, потом недавно потерянные (re-ID).
-            match = self._best(box, assigned, min_iou=MATCH_IOU, lost_ok=False)
-            if match is None:
-                match = self._best(box, assigned, min_iou=REID_IOU, lost_ok=True)
-            if match is None:
-                match = Track(self._next_id, box)
-                self._next_id += 1
-            else:
-                if match.lost >= 4:
-                    match.pose.clear()
-                match.prev = match.bbox
-                match.bbox = box
-                match.lost = 0
-            assigned.append(match)
-            linked.append(match.track_id)
-
-        # Не совпавшие треки стареют и двигаются по инерции; слишком старые забываем.
-        matched = set(assigned)
-        alive: list[Track] = []
-        for track in self._tracks:
-            if track in matched:
-                alive.append(track)
-                continue
-            track.advance()
-            if track.lost <= MAX_LOST:
-                alive.append(track)
-        alive.extend(t for t in assigned if t not in self._tracks)
-        self._tracks = alive
-        return linked
-
-    def note_pose(
-        self, track_id: int, gap: float, along: float, side: str, y: float
-    ) -> tuple[float, float, float] | None:
-        """Запомнить зазор до границы. Вернуть сдвиг зазора, хода вдоль и самого низа рамки."""
-        for track in self._tracks:
-            if track.track_id != track_id:
-                continue
-            if track.side != side:
-                track.pose.clear()
-                track.side = side
-            track.pose.append((gap, along, y))
-            if len(track.pose) < POSE_MIN:
-                return None
-            first = track.pose[0]
-            return gap - first[0], along - first[1], y - first[2]
-        return None
-
-    def _best(
-        self,
-        box: tuple[float, float, float, float],
-        assigned: list[Track],
-        *,
-        min_iou: float,
-        lost_ok: bool,
-    ) -> Track | None:
-        best: Track | None = None
-        best_iou = min_iou
-        for track in self._tracks:
-            if track in assigned:
-                continue
-            if (track.lost > 0) != lost_ok:
-                continue
-            score = _iou(box, track.predicted())
-            if score > best_iou:
-                best, best_iou = track, score
-        return best
-
-
-def _iou(a: tuple[float, float, float, float], b: tuple[float, float, float, float]) -> float:
-    ax1, ay1, ax2, ay2 = a
-    bx1, by1, bx2, by2 = b
-    ix1, iy1 = max(ax1, bx1), max(ay1, by1)
-    ix2, iy2 = min(ax2, bx2), min(ay2, by2)
-    inter = max(0, ix2 - ix1) * max(0, iy2 - iy1)
-    if inter == 0:
-        return 0
-    area = (ax2 - ax1) * (ay2 - ay1) + (bx2 - bx1) * (by2 - by1) - inter
-    return inter / area if area else 0
+    def update(self, frame, items: list[Detection]) -> list[Tracked]:
+        """id, класс, уверенность и рамка сети. Порядок id не совпадает с порядком входа."""
+        height, width = frame.shape[:2]
+        data = (
+            np.zeros((0, 6), dtype=np.float32)
+            if not items
+            else np.array(
+                [[*bbox, conf, 0.0] for _cls, conf, bbox in items],
+                dtype=np.float32,
+            )
+        )
+        tracks = self._tracker.update(Boxes(data, (height, width)).numpy(), frame)
+        if len(tracks) == 0:
+            return []
+        found: list[Tracked] = []
+        for row in tracks:
+            cls, conf, bbox = items[int(row[7])]
+            found.append((int(row[4]), cls, conf, bbox))
+        return found

@@ -10,7 +10,7 @@ os.environ.setdefault("ANALYZER_URL", "http://analyzer:8000")
 
 from PIL import Image
 
-from contracts.corridor import Lane, PointRisk
+from contracts.corridor import Lane
 from contracts.schemas import BBox, Detection, DetectionResult, Event
 from services.render import compose
 
@@ -70,6 +70,13 @@ class RenderDebugTest(unittest.TestCase):
         pixel = _pixel(raw, (56, 100))
         self.assertGreater(pixel[0], 180)
         self.assertGreater(pixel[1], 150)
+        # Половинка TLC слева от верхнего края: x=20 при крае x=56.
+        side = _pixel(raw, (20, 100))
+        self.assertGreater(side[2], side[0] + 20)
+        # Буфер перед дальним краем, середина кадра чуть выше y=100.
+        ahead = _pixel(raw, (100, 90))
+        self.assertGreater(ahead[0], ahead[1] + 15)
+        self.assertGreater(ahead[2], ahead[1] + 15)
 
     def test_twinlite_mask_is_blended_when_enabled(self) -> None:
         mask = _png_rgba(200, 200, (60, 170, 60, 110))
@@ -78,15 +85,6 @@ class RenderDebugTest(unittest.TestCase):
         self.assertGreater(pixel[1], pixel[0] + 20)
         self.assertGreater(pixel[1], pixel[2] + 20)
 
-    def test_risk_vector_runs_from_the_point_to_the_boundary(self) -> None:
-        result = _result()
-        result.lane = Lane(top=0.4, bottom=1.0, left=[0.4, 0.4], right=[0.6, 0.6])
-        result.detections[0].risk = PointRisk(dx=0.0, dy=0.1, degrees=0, risk=0, hits=False)
-        raw = compose(_jpeg(200, 200), result, [], show_boxes=False, show_risk=True)
-        # Низ рамки (100, 180), левая граница x=80 на той же высоте.
-        self.assertGreater(_pixel(raw, (90, 180))[1], 100)
-        self.assertEqual(_pixel(raw, (100, 168)), (20, 20, 20))
-
     def test_disabled_layers_leave_background(self) -> None:
         mask = _png_rgba(200, 200, (60, 170, 60, 110))
         plain = compose(_jpeg(200, 200), _result(), [], show_boxes=False, twinlite_img=mask)
@@ -94,22 +92,8 @@ class RenderDebugTest(unittest.TestCase):
         self.assertEqual(_pixel(plain, (80, 120)), (20, 20, 20))
         self.assertEqual(_pixel(plain, (10, 10)), (20, 20, 20))
 
-        result = _result()
-        result.lane = Lane(top=0.4, bottom=1.0, left=[0.4, 0.4], right=[0.6, 0.6])
-        result.detections[0].risk = PointRisk(dx=0.0, dy=0.1, degrees=0, risk=0, hits=False)
-        raw = compose(_jpeg(200, 200), result, [], show_boxes=False)
-        self.assertEqual(_pixel(raw, (90, 180)), (20, 20, 20))
-
     def test_perf_hud_darkens_top_left(self) -> None:
-        perf = {
-            "fps": 9.5,
-            "lag_ms": 120,
-            "yolo_ms": 40,
-            "net_ms": 12,
-            "analyzer_ms": 5,
-            "draw_ms": 8,
-            "tracks": 2,
-        }
+        perf = {"fps": 9.5, "tracks": 2}
         raw = compose(
             _jpeg(200, 200),
             _result(),
