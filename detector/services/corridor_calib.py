@@ -39,7 +39,8 @@ class LaneNet:
         self,
         bgr: np.ndarray,
         want_mask: bool = False,
-        cars: tuple[tuple[float, float, float, float], ...] | list[tuple[float, float, float, float]] = (),
+        cars: tuple[tuple[float, float, float, float], ...]
+        | list[tuple[float, float, float, float]] = (),
     ) -> tuple[Lane | None, np.ndarray | None]:
         """Края полосы. cars это рамки машин в пикселях кадра. Если нужна маска, она тоже в ответе."""
         model = self._net()
@@ -261,8 +262,6 @@ def _lane_from(
     )
 
 
-
-
 def _scale_cars(
     cars: tuple[tuple[float, float, float, float], ...] | list[tuple[float, float, float, float]],
     frame_shape: tuple[int, ...],
@@ -371,7 +370,8 @@ def _road_around_car(
 def _ribbon(
     lane: np.ndarray,
     road: np.ndarray,
-    cars: tuple[tuple[float, float, float, float], ...] | list[tuple[float, float, float, float]] = (),
+    cars: tuple[tuple[float, float, float, float], ...]
+    | list[tuple[float, float, float, float]] = (),
 ) -> Lane | None:
     """Лента по двум линиям. Одной линии или ни одной: трапеция по полу, не по машине."""
     found = _marked(lane, _cars_as_road(road, cars))

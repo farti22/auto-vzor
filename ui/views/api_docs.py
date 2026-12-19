@@ -9,7 +9,5 @@ from views import clients
 
 def render(backend: Backend) -> None:
     base = SERVER_PUBLIC_URL.rstrip("/")
-    st.markdown(
-        f"[ReDoc]({base}/docs/client) и [Swagger]({base}/docs/client/swagger)"
-    )
+    st.markdown(f"[ReDoc]({base}/docs/client) и [Swagger]({base}/docs/client/swagger)")
     clients.render(backend)

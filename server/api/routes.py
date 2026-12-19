@@ -125,7 +125,9 @@ def list_client_keys(client_id: str) -> list[ApiKeyInfo]:
     return clients.list_keys(client_id)
 
 
-@router.post("/clients/{client_id}/keys", status_code=201, tags=[TAG_ADMIN], summary="Выпустить ключ")
+@router.post(
+    "/clients/{client_id}/keys", status_code=201, tags=[TAG_ADMIN], summary="Выпустить ключ"
+)
 def create_client_key(client_id: str, body: CreateApiKey) -> CreatedApiKey:
     """Выпустить ключ. Полный api_key в ответе один раз."""
     try:

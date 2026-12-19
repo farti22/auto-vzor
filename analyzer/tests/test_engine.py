@@ -122,7 +122,9 @@ class LevelTest(unittest.TestCase):
             self.assertEqual(track.level, 2)
             self.assertEqual(len(track.sizes), 1)
         engine.analyze(
-            _frame("out", persist_k, 1.0 + (persist_k - 1) * 0.1, [_det(1, "vehicle", 80, 850, 100)])
+            _frame(
+                "out", persist_k, 1.0 + (persist_k - 1) * 0.1, [_det(1, "vehicle", 80, 850, 100)]
+            )
         )
         self.assertEqual(track.level, 1)
         self.assertEqual(len(track.sizes), 0)
@@ -153,9 +155,7 @@ class PresenceTest(unittest.TestCase):
 
     def test_obstacle_gap_does_not_add_up(self) -> None:
         events = [
-            *engine.analyze(
-                _frame("blink", 0, 0.0, [_det(1, "obstacle", 500, 800, 80)], STRAIGHT)
-            ),
+            *engine.analyze(_frame("blink", 0, 0.0, [_det(1, "obstacle", 500, 800, 80)], STRAIGHT)),
             *engine.analyze(_frame("blink", 1, 0.1, [], STRAIGHT)),
         ]
         for index in range(DEFAULTS["analyzer.persist_k"] - 1):
@@ -223,9 +223,7 @@ class PresenceTest(unittest.TestCase):
             det = _det(1, "vehicle", 700, 800, 100)
             det.bbox.x1 = 700 - half
             det.bbox.x2 = 700 + half
-            events.extend(
-                engine.analyze(_frame("pass", index, index * 0.1, [det], STRAIGHT))
-            )
+            events.extend(engine.analyze(_frame("pass", index, index * 0.1, [det], STRAIGHT)))
         self.assertEqual(events, [])
 
     def test_car_holding_the_side_lane_is_silent(self) -> None:
@@ -233,7 +231,9 @@ class PresenceTest(unittest.TestCase):
         for index in range(4):
             events.extend(
                 engine.analyze(
-                    _frame("hold", index, index * 0.1, [_det(1, "vehicle", 700, 800, 100)], STRAIGHT)
+                    _frame(
+                        "hold", index, index * 0.1, [_det(1, "vehicle", 700, 800, 100)], STRAIGHT
+                    )
                 )
             )
         self.assertEqual(events, [])

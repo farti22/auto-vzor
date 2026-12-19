@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 # CPU по умолчанию
-ARG BASE_IMAGE=python:3.13-slim
+ARG BASE_IMAGE=python:3.15-slim
 FROM ${BASE_IMAGE}
 COPY --from=ghcr.io/astral-sh/uv:0.9.13 /uv /usr/local/bin/uv
 
@@ -9,7 +9,7 @@ ARG TORCH_INDEX=https://download.pytorch.org/whl/cpu
 
 RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     --mount=type=cache,target=/var/lib/apt,sharing=locked \
-    apt-get update && apt-get install -y --no-install-recommends \
+    apt-get update && apt-get upgrade -y && apt-get install -y --no-install-recommends \
     ffmpeg libglib2.0-0 libgl1 ca-certificates zlib1g ${EXTRA_PACKAGES}
 WORKDIR /app
 COPY detector/requirements.txt .

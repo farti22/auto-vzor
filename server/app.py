@@ -35,6 +35,7 @@ _TAGS = [
     },
 ]
 
+
 @asynccontextmanager
 async def _lifespan(_app: FastAPI):
     attach(str(DATA_DIR / "logs" / "server.log"), access=True)
@@ -185,8 +186,7 @@ def _client_openapi() -> dict:
             "title": "АвтоВзор: API клиента",
             "version": full["info"]["version"],
             "description": (
-                "Открытие потока, получение событий и закрытие сессии. "
-                "Заголовок `X-Api-Key`."
+                "Открытие потока, получение событий и закрытие сессии. Заголовок `X-Api-Key`."
             ),
         },
         "paths": paths,

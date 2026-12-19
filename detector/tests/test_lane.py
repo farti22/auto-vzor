@@ -270,7 +270,6 @@ class RibbonTest(unittest.TestCase):
         assert found is not None
         self.assertAlmostEqual(found.top, 0.50, delta=0.02)
 
-
     def test_car_without_a_road_is_not_the_lane(self) -> None:
         blank = np.zeros((100, 100), dtype=bool)
         self.assertIsNone(_ribbon(blank, blank, [(34, 40, 70, 98)]))

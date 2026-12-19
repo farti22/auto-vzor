@@ -72,9 +72,7 @@ def _metrics(backend: Backend) -> None:
         st.dataframe(_highlight_top(work), width="stretch", hide_index=True)
 
 
-def _rows(
-    spec: list[tuple[str, str, str]], by_key: dict[tuple[str, str], dict]
-) -> list[dict]:
+def _rows(spec: list[tuple[str, str, str]], by_key: dict[tuple[str, str], dict]) -> list[dict]:
     rows = []
     for service, point, label in spec:
         item = by_key.get((service, point))

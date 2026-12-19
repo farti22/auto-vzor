@@ -8,5 +8,5 @@ def format_ts(ts, pattern: str) -> str:
         return ""
     try:
         return datetime.fromtimestamp(float(ts), tz=MINSK).strftime(pattern)
-    except (TypeError, ValueError, OSError):
+    except TypeError, ValueError, OSError:
         return ""

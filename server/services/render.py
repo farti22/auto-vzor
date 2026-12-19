@@ -8,7 +8,7 @@ from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont
 
 from contracts.corridor import AHEAD, SIDE, Lane, edges_at, in_lane
-from contracts.schemas import BBox, CLASS_LABEL, DetectionResult, Event
+from contracts.schemas import CLASS_LABEL, BBox, DetectionResult, Event
 
 ICON_DIR = Path(__file__).resolve().parent.parent / "assets" / "icons"
 
@@ -110,9 +110,7 @@ _AHEAD_COLOR = (190, 90, 230, 100)
 def _rows(lane: Lane) -> list[tuple[float, float, float]]:
     span = lane.bottom - lane.top
     count = len(lane.left)
-    return [
-        (lane.top + span * i / (count - 1), lane.left[i], lane.right[i]) for i in range(count)
-    ]
+    return [(lane.top + span * i / (count - 1), lane.left[i], lane.right[i]) for i in range(count)]
 
 
 def _half_polygon(
