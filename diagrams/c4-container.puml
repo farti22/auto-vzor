@@ -1,0 +1,29 @@
+@startuml c4-container
+title C4: контейнеры
+
+actor "Клиент / UI" as client
+
+rectangle "АвтоВзор" {
+  [server] as server
+  [detector] as detector
+  [analyzer] as analyzer
+  [MediaMTX] as mtx
+}
+
+folder "Диск" {
+  [data/videos] as videos
+  [models] as models
+  [(Postgres)] as db
+}
+
+client --> server : POST /streams\nGET /events
+client --> mtx : WebRTC/RTSP {session_id}_out
+server --> detector : POST /sessions
+detector --> videos : file (OpenCV)
+detector --> models : YOLO
+detector --> server : POST /frames
+server --> analyzer : POST /frames
+analyzer --> server : события
+server --> mtx : overlay + ffmpeg
+server --> db : сессии, события
+@enduml

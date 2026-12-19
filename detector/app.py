@@ -1,39 +1,21 @@
-import time
+# Точка входа детектора.
 
-from fastapi import FastAPI, Form, UploadFile
+import logging
+from contextlib import asynccontextmanager
 
-from contracts.schemas import DetectionResult
+from fastapi import FastAPI
 
-app = FastAPI(title="detector")
+logging.basicConfig(level=logging.INFO)
 
-MODELS: list[str] = []
-
-
-@app.get("/health")
-def health() -> dict:
-    """Проверить, что сервис запущен."""
-    return {"status": "ok"}
+from api.routes import router
+from contracts.logfile import attach
 
 
-@app.get("/models")
-def models() -> list[str]:
-    """Какие модели можно выбрать для распознавания."""
-    return MODELS
+@asynccontextmanager
+async def _lifespan(_app: FastAPI):
+    attach("/data/logs/detector.log")
+    yield
 
 
-@app.post("/detect")
-async def detect(
-    frame: UploadFile,
-    session_id: str = Form(),
-    frame_id: int = Form(),
-    model: str = Form(),
-) -> DetectionResult:
-    """Найти на кадре пешеходов и машины."""
-    await frame.read()
-    return DetectionResult(
-        session_id=session_id,
-        frame_id=frame_id,
-        timestamp=time.time(),
-        model=model,
-        detections=[],
-    )
+app = FastAPI(title="detector", lifespan=_lifespan)
+app.include_router(router)

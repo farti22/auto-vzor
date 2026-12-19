@@ -1,0 +1,31 @@
+@startuml flow
+title Поток session_id
+
+actor "Клиент / UI" as client
+participant server
+database Postgres
+participant detector
+participant analyzer
+participant MediaMTX
+
+client -> server : POST /streams
+server --> client : session_id, output_webrtc, output_hls
+server -> Postgres : session
+note over server, detector : Файл: чёрная заглушка и отложенный старт\nRTSP: запуск detector сразу
+server -> detector : POST /sessions
+
+loop кадры
+  detector -> server : POST /frames (JSON + JPEG)
+  server -> analyzer : POST /frames
+  analyzer --> server : события
+  server -> server : render (рамки, текст)
+  server -> Postgres : события
+  server -> MediaMTX : ffmpeg RTSP {id}_out
+end
+
+client -> MediaMTX : WebRTC / RTSP {id}_out
+client -> server : GET /events?session_id=
+
+detector -> server : POST /sessions/{id}/done
+server -> MediaMTX : stop {id}_out
+@enduml

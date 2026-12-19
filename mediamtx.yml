@@ -1,0 +1,32 @@
+# Принимает публикацию и отдаёт RTSP / HLS. Путь = session_id.
+
+logLevel: warn
+api: yes
+authInternalUsers:
+  - user: any
+    permissions:
+      - action: api
+      - action: read
+      - action: publish
+      - action: playback
+rtsp: yes
+rtspAddress: :8554
+hls: yes
+hlsAddress: :8888
+hlsVariant: mpegts
+# HLS собираем сразу после RTSP, т.к. виснет поток.
+hlsAlwaysRemux: yes
+hlsSegmentDuration: 500ms
+hlsSegmentCount: 24
+webrtc: yes
+webrtcAddress: :8889
+webrtcIPsFromInterfaces: no
+webrtcAdditionalHosts: [127.0.0.1]
+webrtcLocalUDPAddress: :8189
+
+paths:
+  all_others:
+    record: yes
+    recordFormat: fmp4
+    recordDeleteAfter: 0s
+    recordPath: /recordings/%Y-%m-%d/%H-%M-%S-%f_%path

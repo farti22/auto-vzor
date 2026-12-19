@@ -1,0 +1,15 @@
+@startuml c4-context
+title C4: контекст
+
+actor "Клиент / UI\n(Streamlit)" as client
+rectangle "АвтоВзор" as system {
+  note right
+    API: регистрация потока, события.
+    Видео: WebRTC/RTSP с рамками, HLS по ссылке
+    (путь {session_id}_out в MediaMTX).
+  end note
+}
+
+client --> system : POST /streams, GET /events
+client --> system : смотреть {session_id}_out
+@enduml

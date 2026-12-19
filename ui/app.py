@@ -1,30 +1,47 @@
-import os
-import uuid
+# Демо-клиент. С ?session= или SESSION_ID открывается только экран водителя.
 
-import requests
 import streamlit as st
 
-DETECTOR_URL = os.environ["DETECTOR_URL"]
-ANALYZER_URL = os.environ["ANALYZER_URL"]
+from core.config import SESSION_ID
+from services.backend import Backend
+from views import admin, api_docs, archive, monitoring, output
+from views import settings as settings_view
 
-st.title("АвтоВзор")
+st.set_page_config(page_title="АвтоВзор", layout="wide")
 
-session_id = st.session_state.setdefault("session_id", uuid.uuid4().hex)
-model = st.selectbox("Модель", requests.get(f"{DETECTOR_URL}/models", timeout=5).json())
-frame = st.file_uploader("Кадр", type=["jpg", "jpeg", "png"])
+backend = Backend()
+session_id = st.query_params.get("session") or SESSION_ID
 
-if not model:
-    st.warning("Модели ещё не подключены")
-elif frame:
-    st.image(frame)
-    result = requests.post(
-        f"{DETECTOR_URL}/detect",
-        files={"frame": frame.getvalue()},
-        data={"session_id": session_id, "frame_id": 0, "model": model},
-        timeout=30,
-    ).json()
-    events = requests.post(f"{ANALYZER_URL}/frames", json=result, timeout=5).json()
-    st.subheader("Детекции")
-    st.json(result)
-    st.subheader("События")
-    st.json(events)
+
+def demo_page() -> None:
+    admin.render(backend)
+
+
+def settings_page() -> None:
+    settings_view.render(backend)
+
+
+def observability_page() -> None:
+    monitoring.render(backend)
+
+
+def archive_page() -> None:
+    archive.render(backend)
+
+
+def api_page() -> None:
+    api_docs.render(backend)
+
+
+if session_id:
+    st.title("АвтоВзор")
+    output.render(backend, session_id)
+else:
+    pages = [
+        st.Page(demo_page, title="Демо", icon="🧪", default=True),
+        st.Page(archive_page, title="Потоки", icon="📺"),
+        st.Page(observability_page, title="Наблюдаемость", icon="📈"),
+        st.Page(api_page, title="Интеграции", icon="📜"),
+        st.Page(settings_page, title="Настройки", icon="⚙️"),
+    ]
+    st.navigation(pages).run()

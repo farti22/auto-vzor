@@ -1,0 +1,85 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+        with:
+          version: "0.9.13"
+      - run: uvx ruff@0.17.6 check .
+      - run: uvx ruff@0.17.6 format --check .
+
+  test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_USER: auto_vzor
+          POSTGRES_PASSWORD: auto_vzor
+          POSTGRES_DB: auto_vzor
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U auto_vzor -d auto_vzor"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DETECTOR_URL: http://detector:8000
+      ANALYZER_URL: http://analyzer:8000
+      SERVER_URL: http://server:8000
+      DATA_DIR: /tmp
+      DATABASE_URL: postgresql://auto_vzor:auto_vzor@localhost:5432/auto_vzor
+      MODELS_DIR: /tmp
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.15"
+      - uses: astral-sh/setup-uv@v7
+        with:
+          version: "0.9.13"
+          enable-cache: true
+      - name: Зависимости
+        run: |
+          uv pip install --system -r analyzer/requirements.txt -r server/requirements.txt
+          uv pip install --system torch --index-url https://download.pytorch.org/whl/cpu
+          uv pip install --system opencv-python-headless==5.1.0.95
+      - name: contracts
+        run: PYTHONPATH=. python -m unittest contracts/tests/test_settings.py contracts/tests/test_metrics.py contracts/tests/test_corridor.py
+      - name: analyzer
+        run: PYTHONPATH=analyzer:. python -m unittest analyzer/tests/test_engine.py
+      - name: server
+        run: PYTHONPATH=server:. python -m unittest server/tests/test_streams.py server/tests/test_render.py
+      - name: lane
+        run: PYTHONPATH=detector:. python -m unittest detector/tests/test_lane.py
+
+  trivy:
+    needs: test
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        service: [analyzer, server, ui]
+    steps:
+      - uses: actions/checkout@v7
+      - name: Сборка
+        env:
+          DOCKER_BUILDKIT: "1"
+        run: docker build -f ${{ matrix.service }}/Dockerfile -t auto-vzor-${{ matrix.service }}:ci .
+      - name: Trivy
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: auto-vzor-${{ matrix.service }}:ci
+          format: table
+          exit-code: "1"
+          ignore-unfixed: true
+          vuln-type: os,library
+          severity: CRITICAL,HIGH

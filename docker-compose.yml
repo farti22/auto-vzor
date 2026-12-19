@@ -1,12 +1,52 @@
 services:
+  db:
+    image: postgres:18-alpine
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    environment:
+      POSTGRES_USER: auto_vzor
+      POSTGRES_PASSWORD: auto_vzor
+      POSTGRES_DB: auto_vzor
+    volumes:
+      - pgdata:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U auto_vzor -d auto_vzor"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  mediamtx:
+    image: bluenviron/mediamtx:1.21.0
+    environment:
+      TZ: Europe/Minsk
+    ports:
+      - "8554:8554"
+      - "8888:8888"
+      - "8889:8889"
+      - "8189:8189/udp"
+    volumes:
+      - ./mediamtx.yml:/mediamtx.yml:ro
+      - ./data/recordings:/recordings
+      - /usr/share/zoneinfo:/usr/share/zoneinfo:ro
+
   detector:
     build:
       context: .
       dockerfile: detector/Dockerfile
     ports:
       - "${DETECTOR_PORT:-8001}:8000"
+    environment:
+      SERVER_URL: http://server:8000
+      DATA_DIR: /data
+      MODELS_DIR: /models
+      DATABASE_URL: postgresql://auto_vzor:auto_vzor@db:5432/auto_vzor
     volumes:
       - ./models:/models:ro
+      - ./data:/data:ro
+      - ./data/logs:/data/logs
+    depends_on:
+      db:
+        condition: service_healthy
 
   analyzer:
     build:
@@ -14,6 +54,38 @@ services:
       dockerfile: analyzer/Dockerfile
     ports:
       - "${ANALYZER_PORT:-8002}:8000"
+    environment:
+      DATABASE_URL: postgresql://auto_vzor:auto_vzor@db:5432/auto_vzor
+    depends_on:
+      db:
+        condition: service_healthy
+
+  server:
+    build:
+      context: .
+      dockerfile: server/Dockerfile
+    ports:
+      - "${SERVER_PORT:-8003}:8000"
+    environment:
+      DETECTOR_URL: http://detector:8000
+      ANALYZER_URL: http://analyzer:8000
+      DATA_DIR: /data
+      DATABASE_URL: postgresql://auto_vzor:auto_vzor@db:5432/auto_vzor
+      MEDIAMTX_RTSP: rtsp://mediamtx:8554
+      MEDIAMTX_RTSP_PUBLIC: rtsp://localhost:8554
+      MEDIAMTX_HLS_PUBLIC: http://localhost:8888
+      MEDIAMTX_WEBRTC_PUBLIC: http://localhost:8889
+    volumes:
+      - ./data:/data
+    depends_on:
+      db:
+        condition: service_healthy
+      detector:
+        condition: service_started
+      analyzer:
+        condition: service_started
+      mediamtx:
+        condition: service_started
 
   ui:
     build:
@@ -22,8 +94,15 @@ services:
     ports:
       - "${UI_PORT:-8501}:8501"
     environment:
-      DETECTOR_URL: http://detector:8000
-      ANALYZER_URL: http://analyzer:8000
+      SERVER_URL: http://server:8000
+      SERVER_PUBLIC_URL: http://localhost:${SERVER_PORT:-8003}
+      SESSION_ID: ${SESSION_ID:-}
+      DATA_DIR: /data
+      MEDIAMTX_HLS_URL: http://localhost:8888
+    volumes:
+      - ./data:/data
     depends_on:
-      - detector
-      - analyzer
+      - server
+
+volumes:
+  pgdata:

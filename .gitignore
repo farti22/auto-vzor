@@ -1,4 +1,10 @@
 __pycache__/
 .venv/
-models/*
 .env
+data/*
+!data/.gitkeep
+!data/videos/
+data/videos/*
+!data/videos/.gitkeep
+models/*
+!models/.gitkeep
