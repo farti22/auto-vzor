@@ -44,10 +44,11 @@ def _field(item: dict) -> None:
 
 
 def render(backend: Backend) -> None:
-    items = backend.settings()
+    items = [item for item in backend.settings() if not item["key"].startswith("debug.")]
     if not items:
         st.warning("Server не отдал реестр настроек")
         return
+    st.caption("Пороги общие для всех клиентов этой установки.")
 
     # Кнопка ↺ роняет скрипт; на этой перезагрузке подставляем в виджет
     # дефолт до его создания. Сохранение отдельной кнопкой ниже.

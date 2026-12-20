@@ -9,7 +9,7 @@ participant "MediaMTX" as MTX
 actor "Экран водителя" as Driver
 
 == Регистрация потока ==
-Client -> Server: POST /streams (файл или RTSP, модель)
+Client -> Server: POST /streams (RTSP, car_id)
 Server -> Server: session_id (uuid) в Postgres\npublic URLs ({id}_out)
 Server -> MTX: чёрная заглушка {id}_out (файл)
 Server -> Det: POST /sessions (RTSP сразу, файл после константы задержки)

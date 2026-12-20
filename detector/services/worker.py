@@ -214,10 +214,11 @@ def _run(session: StartSession) -> None:
                 lane, lane_png = lanes.view()
                 run_detect = held_result is None or (frame_id - 1) % DETECT_EVERY == 0
                 if run_detect:
-                    result = pipeline.detect(
+                    result, speed = pipeline.detect(
                         session, frame, frame_id, tracks, lane, captured_at=captured_at
                     )
-                    _meter.add("yolo+tracker", result.yolo_ms)
+                    for key, ms in speed.items():
+                        _meter.add(f"yolo.{key}", ms)
                     held_result = result
                 else:
                     result = held_result.model_copy(

@@ -9,8 +9,15 @@ from psycopg.rows import dict_row
 
 from contracts.metrics import BUCKETS, quantile
 from contracts.schemas import Event, RegisterStream, Session
-from contracts.settings import PARAM_BY_KEY, PARAMS, TYPE_NAMES, read_values, validate_update
-from core.config import DATABASE_URL
+from contracts.settings import (
+    DEBUG,
+    PARAM_BY_KEY,
+    PARAMS,
+    TYPE_NAMES,
+    read_values,
+    validate_update,
+)
+from core.config import DATABASE_URL, DEV
 from services import outputs
 
 METRICS_TTL_S = 24 * 3600
@@ -52,6 +59,7 @@ def init() -> None:
         CREATE TABLE IF NOT EXISTS events (
             id BIGSERIAL PRIMARY KEY,
             session_id TEXT,
+            car_id TEXT NOT NULL DEFAULT '',
             frame_id INTEGER,
             timestamp DOUBLE PRECISION,
             type TEXT,
@@ -90,6 +98,23 @@ def init() -> None:
                 ALTER TABLE sessions ADD COLUMN client_id TEXT NOT NULL DEFAULT '';
             END IF;
         END $$
+        """,
+        """
+        DO $$
+        BEGIN
+            IF NOT EXISTS (
+                SELECT 1 FROM information_schema.columns
+                WHERE table_name = 'events' AND column_name = 'car_id'
+            ) THEN
+                ALTER TABLE events ADD COLUMN car_id TEXT NOT NULL DEFAULT '';
+            END IF;
+        END $$
+        """,
+        """
+        UPDATE events e
+        SET car_id = COALESCE(s.car_id, '')
+        FROM sessions s
+        WHERE e.session_id = s.session_id AND e.car_id = ''
         """,
     )
     with _connect() as conn:
@@ -132,13 +157,27 @@ def add_session(stream: RegisterStream, model: str, client_id: str = "") -> Sess
     return with_urls(session)
 
 
-def list_sessions(active_only: bool = True) -> list[Session]:
-    query = "SELECT * FROM sessions"
+def list_sessions(
+    active_only: bool = True,
+    client_id: str | None = None,
+    car_id: str | None = None,
+) -> list[Session]:
+    clauses: list[str] = []
+    args: list[object] = []
     if active_only:
-        query += " WHERE finished_at = 0"
+        clauses.append("finished_at = 0")
+    if client_id is not None:
+        clauses.append("client_id = %s")
+        args.append(client_id)
+    if car_id is not None:
+        clauses.append("car_id = %s")
+        args.append(car_id)
+    query = "SELECT * FROM sessions"
+    if clauses:
+        query += " WHERE " + " AND ".join(clauses)
     query += " ORDER BY created_at DESC"
     with _connect() as conn:
-        rows = conn.execute(query).fetchall()
+        rows = conn.execute(query, args).fetchall()
     return [with_urls(Session(**row)) for row in rows]
 
 
@@ -173,41 +212,65 @@ def mark_done(session_id: str) -> None:
         )
 
 
-def add_events(events: list[Event]) -> None:
+def add_events(events: list[Event]) -> list[Event]:
     if not events:
-        return
+        return []
+    session = get_session(events[0].session_id)
+    car_id = session.car_id if session else ""
+    stamped = [event.model_copy(update={"car_id": car_id}) for event in events]
     with _connect() as conn:
         _executemany(
             conn,
             """
             INSERT INTO events
-            (session_id, frame_id, timestamp, type, track_id, message)
-            VALUES (%s, %s, %s, %s, %s, %s)
+            (session_id, car_id, frame_id, timestamp, type, track_id, message)
+            VALUES (%s, %s, %s, %s, %s, %s, %s)
             """,
             [
                 (
                     event.session_id,
+                    event.car_id,
                     event.frame_id,
                     event.timestamp,
                     event.type,
                     event.track_id,
                     event.message,
                 )
-                for event in events
+                for event in stamped
             ],
         )
+    return stamped
 
 
-def list_events(session_id: str, since: float = 0) -> list[Event]:
+def list_events(
+    session_id: str | None = None,
+    since: float = 0,
+    car_id: str | None = None,
+    client_id: str | None = None,
+) -> list[Event]:
+    clauses = ["e.timestamp > %s"]
+    args: list[object] = [since]
+    join = ""
+    if client_id is not None:
+        join = " JOIN sessions s ON s.session_id = e.session_id"
+        clauses.append("s.client_id = %s")
+        args.append(client_id)
+    if session_id:
+        clauses.append("e.session_id = %s")
+        args.append(session_id)
+    if car_id is not None:
+        clauses.append("e.car_id = %s")
+        args.append(car_id)
     with _connect() as conn:
         rows = conn.execute(
-            """
-            SELECT session_id, frame_id, timestamp, type, track_id, message
-            FROM events
-            WHERE session_id = %s AND timestamp > %s
-            ORDER BY timestamp
+            f"""
+            SELECT e.session_id, e.car_id, e.frame_id, e.timestamp, e.type, e.track_id, e.message
+            FROM events e
+            {join}
+            WHERE {" AND ".join(clauses)}
+            ORDER BY e.timestamp
             """,
-            (session_id, since),
+            args,
         ).fetchall()
     return [Event(**row) for row in rows]
 
@@ -228,6 +291,7 @@ def settings_items() -> list[dict]:
             "current": values[param.key],
         }
         for param in PARAMS
+        if DEV or param.key not in DEBUG
     ]
 
 

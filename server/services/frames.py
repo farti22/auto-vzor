@@ -11,7 +11,7 @@ from contracts.metrics import Meter
 from contracts.schemas import DetectionResult, Event
 from core.config import ANALYZER_URL
 from core.settings import cfg
-from services import outstream, render, store
+from services import clients, outstream, render, store
 
 log = logging.getLogger("frames")
 _meter = Meter("server", exporter=store.export_metrics)
@@ -75,10 +75,12 @@ def accept(result: DetectionResult, preview: bytes, twinlite: bytes = b"") -> li
         _meter.add("analyzer_http", analyzer_ms)
 
     if events:
-        store.add_events(events)
+        events = store.add_events(events)
     if preview:
         if cfg.get("debug.perf"):
-            _tick_perf(result.session_id, accepted_at)
+            session = store.get_session(result.session_id)
+            if session is not None and session.client_id == clients.DEMO_ID:
+                _tick_perf(result.session_id, accepted_at)
         _enqueue_paint(
             _PaintJob(
                 result=result,
@@ -119,19 +121,22 @@ def _paint(job: _PaintJob) -> None:
     started = time.perf_counter()
     result = job.result
     recent = store.list_events(result.session_id, since=result.timestamp - 3)
-    show_perf = cfg.get("debug.perf")
+    session = store.get_session(result.session_id)
+    demo = session is not None and session.client_id == clients.DEMO_ID
+    show_perf = demo and cfg.get("debug.perf")
     perf = None
     if show_perf:
         state = _perf.get(result.session_id) or _tick_perf(result.session_id, job.accepted_at)
-        perf = {"fps": state["fps"], "tracks": len(result.detections)}
+        perf = {"fps": state["fps"]}
     picture = render.compose(
         job.preview,
         result,
         recent,
-        show_boxes=cfg.get("debug.boxes"),
-        show_lane=cfg.get("debug.lane"),
-        show_twinlite=cfg.get("debug.twinlite"),
+        show_boxes=demo and cfg.get("debug.boxes"),
+        show_lane=demo and cfg.get("debug.lane"),
+        show_twinlite=demo and cfg.get("debug.twinlite"),
         show_perf=show_perf,
+        show_meta=demo,
         perf=perf,
         twinlite_img=job.twinlite or None,
     )

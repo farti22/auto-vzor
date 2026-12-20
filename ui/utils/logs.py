@@ -13,7 +13,7 @@ _RANK = {"DEBUG": 10, "INFO": 20, "WARNING": 30, "ERROR": 40, "CRITICAL": 50}
 _TAIL = 200_000
 
 
-def read(directory: Path, service: str = "", level: str = "") -> list[dict]:
+def read(directory: Path, service: str = "", level: str = "", limit: int = 300) -> list[dict]:
     names = [service] if service else ["server", "detector"]
     minimum = _RANK.get(level, 0)
     rows = []
@@ -38,7 +38,7 @@ def read(directory: Path, service: str = "", level: str = "") -> list[dict]:
                 }
             )
     rows.sort(key=lambda row: row["sort"], reverse=True)
-    return rows[:300]
+    return rows[:limit]
 
 
 def _tail(path: Path) -> str:

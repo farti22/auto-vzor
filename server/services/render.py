@@ -1,5 +1,5 @@
 # Рамки и подписи на JPEG перед отправкой в HLS.
-# Что рисовать, решают настройки debug.* (см. contracts/settings.py).
+# У клиента на кадре только уведомления. Дебаг рисуется на демо.
 
 from functools import lru_cache
 from io import BytesIO
@@ -188,10 +188,8 @@ def _blend_twinlite(image: Image.Image, payload: bytes) -> Image.Image:
 
 
 def _perf_lines(perf: dict) -> list[str]:
-    """Строка поверх кадра: FPS и число треков. Время этапов смотрят в метриках."""
-    return [
-        f"{perf.get('fps', 0):.1f} FPS  tracks {int(perf.get('tracks', 0))}",
-    ]
+    """Строка поверх кадра: FPS. Время этапов смотрят в метриках."""
+    return [f"{perf.get('fps', 0):.1f} FPS"]
 
 
 def _draw_perf(
@@ -232,6 +230,7 @@ def compose(
     show_lane: bool = False,
     show_twinlite: bool = False,
     show_perf: bool = False,
+    show_meta: bool = True,
     perf: dict | None = None,
     twinlite_img: bytes | None = None,
 ) -> bytes:
@@ -275,7 +274,8 @@ def compose(
     if show_lane:
         _foot_points(draw, image, result)
 
-    # Уведомления сверху по центру: полупрозрачный баннер, значок + текст + debug-строка.
+    # Уведомления сверху по центру: полупрозрачный баннер, значок и текст.
+    # На демо под текстом ещё уверенность, класс и номер трека.
     # Свежее ближе к верхнему краю.
     overlay = Image.new("RGBA", image.size, (0, 0, 0, 0))
     odraw = ImageDraw.Draw(overlay)
@@ -283,19 +283,23 @@ def compose(
     layout = []
     for event in reversed(events[-2:]):
         text = event.message or event.type
-        det = next((d for d in result.detections if d.track_id == event.track_id), None)
-        if det is None:
-            percent, rest = "", f"#{event.track_id} ?"
-        else:
-            percent, rest = _tagged(det.cls, det.conf, event.track_id)
+        percent, rest = "", ""
+        if show_meta:
+            det = next((d for d in result.detections if d.track_id == event.track_id), None)
+            if det is None:
+                rest = f"#{event.track_id} ?"
+            else:
+                percent, rest = _tagged(det.cls, det.conf, event.track_id)
         glyph = _icon(event.type)
         tw, text_bottom = _span(draw, text, event_font)
         pw = _span(draw, percent, debug_bold)[0] if percent else 0
-        dw, debug_bottom = _span(draw, rest, event_debug_font)
+        dw, debug_bottom = _span(draw, rest, event_debug_font) if rest else (0, 0)
         dw += pw
         gap = max(8, banner_pad // 2)
         icon_w = glyph.width * icon_h // glyph.height if glyph is not None else 0
-        bar_h = banner_pad + text_bottom + gap + debug_bottom + banner_pad
+        bar_h = banner_pad + text_bottom + banner_pad
+        if show_meta:
+            bar_h += gap + debug_bottom
         bar_w = icon_w + gap + max(tw, dw) + banner_pad * 4
         x1 = (image.width - bar_w) / 2
         odraw.rectangle((x1, y, x1 + bar_w, y + bar_h), fill=(*BAR_COLOR, BAR_ALPHA))
@@ -311,6 +315,8 @@ def compose(
             image.paste(small, (round(text_x), round(y + (bar_h - icon_h) / 2)), small)
             text_x += icon_w + gap
         draw.text((text_x, y + banner_pad), text, fill=(255, 255, 255), font=event_font)
+        if not show_meta:
+            continue
         line_y = y + banner_pad + th + gap
         cursor = text_x
         if percent:

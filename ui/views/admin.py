@@ -22,12 +22,13 @@ def render(backend: Backend) -> None:
     left, right = st.columns([1, 2], gap="large")
     with left:
         _launch(backend, models)
+        _debug(backend)
         _sessions(backend, sessions)
     with right:
         session_id = st.session_state.get("session_pick")
         by_id = {item["session_id"]: item for item in sessions}
         if session_id not in by_id:
-            st.info("Запустите поток слева: здесь появится картинка и события.")
+            _blank()
             return
         _watch(backend, by_id[session_id])
 
@@ -77,6 +78,26 @@ def _launch(backend: Backend, models: list[str]) -> None:
             st.rerun()
 
 
+def _debug(backend: Backend) -> None:
+    items = [item for item in backend.settings() if item["key"].startswith("debug.")]
+    if not items:
+        return
+    st.subheader("Дебаг")
+    payload = {}
+    for item in items:
+        widget = f"demo_{item['key']}"
+        if widget not in st.session_state:
+            st.session_state[widget] = bool(item["current"])
+        st.checkbox(item["ru_name"], key=widget)
+        payload[item["key"]] = st.session_state[widget]
+    current = {item["key"]: bool(item["current"]) for item in items}
+    if payload == current:
+        return
+    result = backend.save_settings(payload)
+    if isinstance(result, str):
+        st.error(result)
+
+
 def _sessions(backend: Backend, sessions: list[dict]) -> None:
     st.subheader("Сессии")
     if st.session_state.pop("forget_session_pick", False):
@@ -104,6 +125,14 @@ def _sessions(backend: Backend, sessions: list[dict]) -> None:
             st.session_state.pop(f"events_feed_{session_id}", None)
             st.session_state.pop(f"events_since_{session_id}", None)
             st.rerun()
+
+
+def _blank() -> None:
+    st.iframe(
+        "<!doctype html><html><body style='margin:0;background:#000'></body></html>",
+        height=420,
+    )
+    _event_table(pd.DataFrame({"Время": [], "Сообщение": []}))
 
 
 def _watch(backend: Backend, session: dict) -> None:
@@ -138,18 +167,20 @@ def live(backend: Backend, session_id: str) -> None:
         feed = feed[-_EVENT_FEED_MAX:]
         st.session_state[feed_key] = feed
 
-    st.markdown("##### События")
     if not feed:
+        st.markdown("##### События")
         st.caption("Пока тихо")
         return
-    st.dataframe(
+    _event_table(
         pd.DataFrame(
             {
                 "Время": [format_ts(item.get("timestamp"), "%H:%M:%S") for item in reversed(feed)],
                 "Сообщение": [item.get("message", "") for item in reversed(feed)],
             }
-        ),
-        width="stretch",
-        hide_index=True,
-        height=220,
+        )
     )
+
+
+def _event_table(frame: pd.DataFrame) -> None:
+    st.markdown("##### События")
+    st.dataframe(frame, width="stretch", hide_index=True, height=220)

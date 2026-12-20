@@ -93,7 +93,7 @@ class RenderDebugTest(unittest.TestCase):
         self.assertEqual(_pixel(plain, (10, 10)), (20, 20, 20))
 
     def test_perf_hud_darkens_top_left(self) -> None:
-        perf = {"fps": 9.5, "tracks": 2}
+        perf = {"fps": 9.5}
         raw = compose(
             _jpeg(200, 200),
             _result(),
@@ -119,6 +119,26 @@ class RenderDebugTest(unittest.TestCase):
         pixel = _pixel(raw, (80, 150))
         self.assertGreater(pixel[0], 180)
         self.assertGreater(pixel[0], pixel[1])
+
+    def test_client_banner_has_no_debug_line(self) -> None:
+        event = Event(
+            session_id="s",
+            frame_id=1,
+            timestamp=1.0,
+            type="attention",
+            track_id=1,
+            message="В зоне внимания",
+        )
+        demo = compose(_jpeg(320, 240), _result(), [event], show_boxes=False, show_meta=True)
+        client = compose(_jpeg(320, 240), _result(), [event], show_boxes=False, show_meta=False)
+        client_img = Image.open(BytesIO(client)).convert("RGB")
+        bright = [
+            client_img.getpixel((x, y))
+            for y in range(10, 140)
+            for x in range(client_img.width // 2 - 40, client_img.width // 2 + 40)
+        ]
+        self.assertNotEqual(demo, client)
+        self.assertTrue(any(max(pixel) > 180 for pixel in bright))
 
     def test_event_banner_sits_at_the_top(self) -> None:
         event = Event(

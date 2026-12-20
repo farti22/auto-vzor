@@ -24,7 +24,7 @@ loop кадры
 end
 
 client -> MediaMTX : WebRTC / RTSP {id}_out
-client -> server : GET /events?session_id=
+client -> server : GET /events?session_id=&car_id=
 
 detector -> server : POST /sessions/{id}/done
 server -> MediaMTX : stop {id}_out

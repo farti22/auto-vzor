@@ -8,6 +8,7 @@ from services.backend import Backend
 from utils.logs import read as read_logs
 
 _WINDOWS = {"1 мин": 1, "5 мин": 5, "10 мин": 10, "30 мин": 30, "1 ч": 60, "сутки": 24 * 60}
+_LOG_LIMITS = [50, 100, 200, 300, 500]
 
 # (service, point, подпись). Порядок как у кадра по пайплайну.
 _LAG_STAGES = [
@@ -16,7 +17,9 @@ _LAG_STAGES = [
     ("outstream", "source_lag", "Перед записью в ffmpeg"),
 ]
 _WORK_STAGES = [
-    ("detector", "yolo+tracker", "YOLO + трекер"),
+    ("detector", "yolo.preprocess", "YOLO: подготовка"),
+    ("detector", "yolo.inference", "YOLO: инференс"),
+    ("detector", "yolo.postprocess", "YOLO: разбор"),
     ("detector", "twinlite", "TwinLite (полоса)"),
     ("detector", "send_to_server", "Отправка на server"),
     ("server", "detector->server", "Доставка с detector на server"),
@@ -151,17 +154,34 @@ def _highlight_top(frame: pd.DataFrame):
     )
 
 
-@st.fragment(run_every=2.0)
 def _logs() -> None:
-    service, level = st.columns(2)
+    service, level, limit = st.columns(3)
     with service:
-        picked_service = st.selectbox("Сервис", ["все", "server", "detector"], key="log_service")
+        st.selectbox("Сервис", ["все", "server", "detector"], key="log_service")
     with level:
-        picked_level = st.selectbox("Уровень", ["все", "INFO", "WARNING", "ERROR"], key="log_level")
+        st.selectbox("Уровень", ["все", "INFO", "WARNING", "ERROR"], key="log_level")
+    with limit:
+        st.selectbox("Последние", _LOG_LIMITS, index=3, key="log_limit")
+    st.checkbox("Обновлять", value=True, key="log_auto")
+    if st.session_state.get("log_auto", True):
+        _logs_live()
+    else:
+        _logs_table()
+
+
+@st.fragment(run_every=2.0)
+def _logs_live() -> None:
+    _logs_table()
+
+
+def _logs_table() -> None:
+    picked_service = st.session_state.get("log_service", "все")
+    picked_level = st.session_state.get("log_level", "все")
     rows = read_logs(
         DATA_DIR / "logs",
         "" if picked_service == "все" else picked_service,
         "" if picked_level == "все" else picked_level,
+        st.session_state.get("log_limit", 300),
     )
     if not rows:
         st.caption("Записей пока нет")

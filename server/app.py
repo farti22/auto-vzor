@@ -5,13 +5,13 @@ import logging
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
-from fastapi.openapi.docs import get_redoc_html, get_swagger_ui_html
+from fastapi.openapi.docs import get_redoc_html
 from fastapi.openapi.utils import get_openapi
 from fastapi.responses import HTMLResponse, JSONResponse
 
 logging.basicConfig(level=logging.INFO)
 
-from api.routes import TAG_ADMIN, TAG_CLIENT, TAG_INTERNAL, router
+from api.routes import TAG_ADMIN, TAG_CLIENT, TAG_COMMON, TAG_INTERNAL, router
 from contracts.logfile import attach
 from core.config import DATA_DIR
 from services.store import init
@@ -21,6 +21,10 @@ init()
 reconcile_sessions()
 
 _TAGS = [
+    {
+        "name": TAG_COMMON,
+        "description": "Общие ручки API. Аутентификация не нужна.",
+    },
     {
         "name": TAG_CLIENT,
         "description": "Запросы с заголовком `X-Api-Key`.",
@@ -48,11 +52,14 @@ app = FastAPI(
     description=(
         "API системы помощи водителю.\n\n"
         f"Документация для клиента, группа **{TAG_CLIENT}**: "
-        "`/docs/client` (ReDoc), `/docs/client/swagger` (Swagger).\n\n"
+        "`/docs/client`.\n\n"
         "Как ходить в API:\n"
-        "1. `POST /streams` с заголовком `X-Api-Key`, в ответе `session_id` и URL выхода;\n"
-        "2. `GET /events?session_id=&since=`, опрос событий;\n"
-        "3. `DELETE /streams/{session_id}`, закрыть сессию."
+        "1. `GET /health`, аутентификация не нужна;\n"
+        "2. Остальные запросы клиента с заголовком `X-Api-Key`;\n"
+        "3. `POST /streams` с `rtsp_url` и необязательным `car_id`, в ответе `session_id` и URL выхода;\n"
+        "4. `GET /sessions?car_id=`, `GET /sessions/{session_id}/detections`, "
+        "`GET /events?session_id=&car_id=&since=` и `GET /cars`;\n"
+        "5. `DELETE /streams/{session_id}`, закрыть свою сессию."
     ),
     version="1.0.0",
     openapi_tags=_TAGS,
@@ -74,7 +81,7 @@ def _full_openapi() -> dict:
         "type": "apiKey",
         "in": "header",
         "name": "X-Api-Key",
-        "description": "Ключ клиента: ak_…",
+        "description": "Ключ клиента: key_…",
     }
     for path_item in schema.get("paths", {}).values():
         for operation in path_item.values():
@@ -89,10 +96,13 @@ app.openapi = _full_openapi
 
 # Подписи схем и полей в клиентской доке. Имена в JSON остаются английскими.
 _SCHEMA_RU = {
-    "RegisterStream": "Новый поток",
+    "OpenStream": "Новый поток",
+    "RegisterStream": "Тестовый запуск",
+    "CarTime": "Время машины",
     "Session": "Сессия",
     "Event": "Событие",
-    "DetectionResult": "Кадр",
+    "DetectionResult": "Разбор кадра (инференс)",
+    "Health": "Проверка здоровья",
     "Detection": "Объект",
     "BBox": "Рамка",
     "Lane": "Полоса",
@@ -102,6 +112,8 @@ _FIELD_RU = {
     "video": "Файл",
     "rtsp_url": "RTSP",
     "car_id": "Машина",
+    "seconds": "Секунды обработки",
+    "status": "Статус",
     "session_id": "Сессия",
     "client_id": "Клиент",
     "model": "Модель",
@@ -158,9 +170,6 @@ def _used_schemas(schemas: dict, paths: dict) -> dict:
 
     walk(paths)
     used = {name: copied[name] for name in seen}
-    stream = used.get("RegisterStream")
-    if stream and "properties" in stream:
-        stream["properties"].pop("model", None)
     for name, schema in used.items():
         schema["title"] = _SCHEMA_RU.get(name, schema.get("title", name))
         for field, prop in (schema.get("properties") or {}).items():
@@ -169,14 +178,19 @@ def _used_schemas(schemas: dict, paths: dict) -> dict:
     return used
 
 
+_CLIENT_DOC_TAGS = {TAG_COMMON, TAG_CLIENT}
+
+
 def _client_openapi() -> dict:
-    """Схема только с тегом Клиент, для ReDoc и Postman."""
+    """Схема для клиента: проверка здоровья и ручки с ключом. Для ReDoc и Postman."""
     full = _full_openapi()
     paths: dict = {}
     for path, item in full.get("paths", {}).items():
         kept = {}
         for method, operation in item.items():
-            if isinstance(operation, dict) and TAG_CLIENT in (operation.get("tags") or []):
+            if isinstance(operation, dict) and _CLIENT_DOC_TAGS.intersection(
+                operation.get("tags") or []
+            ):
                 kept[method] = operation
         if kept:
             paths[path] = kept
@@ -186,7 +200,9 @@ def _client_openapi() -> dict:
             "title": "АвтоВзор: API клиента",
             "version": full["info"]["version"],
             "description": (
-                "Открытие потока, получение событий и закрытие сессии. Заголовок `X-Api-Key`."
+                "Проверка здоровья, открытие RTSP-потока, свои сессии, разбор кадра, события "
+                "и время работы машин, закрытие сессии. "
+                "Для `GET /health` аутентификация не нужна, остальные запросы с заголовком `X-Api-Key`."
             ),
         },
         "paths": paths,
@@ -194,7 +210,7 @@ def _client_openapi() -> dict:
             "schemas": _used_schemas(full.get("components", {}).get("schemas", {}), paths),
             "securitySchemes": full.get("components", {}).get("securitySchemes", {}),
         },
-        "tags": [tag for tag in _TAGS if tag["name"] == TAG_CLIENT],
+        "tags": [tag for tag in _TAGS if tag["name"] in _CLIENT_DOC_TAGS],
     }
 
 
@@ -206,14 +222,6 @@ def openapi_client() -> JSONResponse:
 @app.get("/docs/client", include_in_schema=False)
 def redoc_client() -> HTMLResponse:
     return get_redoc_html(
-        openapi_url="/openapi/client.json",
-        title="АвтоВзор: API клиента",
-    )
-
-
-@app.get("/docs/client/swagger", include_in_schema=False)
-def swagger_client() -> HTMLResponse:
-    return get_swagger_ui_html(
         openapi_url="/openapi/client.json",
         title="АвтоВзор: API клиента",
     )

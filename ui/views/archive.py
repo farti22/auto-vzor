@@ -41,13 +41,24 @@ def _who(session: dict, names: dict[str, str]) -> str:
     return names.get(session.get("client_id") or "") or "Без имени"
 
 
-def _filters(prefix: str, clients: list[dict], cars: list[str]) -> tuple[str, str]:
+def _filters(
+    prefix: str,
+    clients: list[dict],
+    sessions: list[dict],
+    names: dict[str, str],
+) -> tuple[str, str]:
     labels = sorted({item["name"] for item in clients if item.get("name")})
     client_box, car_box = st.columns(2)
     with client_box:
         client = st.selectbox("Клиент", [_ALL, *labels], key=f"{prefix}-client")
+    cars = sorted(
+        {_car(session) for session in sessions if client == _ALL or _who(session, names) == client}
+    )
+    car_key = f"{prefix}-car"
+    if st.session_state.get(car_key) not in (_ALL, *cars):
+        st.session_state[car_key] = _ALL
     with car_box:
-        car = st.selectbox("Машина", [_ALL, *sorted(set(cars))], key=f"{prefix}-car")
+        car = st.selectbox("Машина", [_ALL, *cars], key=car_key)
     return client, car
 
 
@@ -58,10 +69,10 @@ def _kept(session: dict, client: str, car: str, names: dict[str, str]) -> bool:
 
 
 def _live(backend: Backend) -> None:
-    sessions = backend.sessions()
+    sessions = backend.admin_sessions()
     clients = backend.clients()
     names = _names(clients)
-    client, car = _filters("live", clients, [_car(session) for session in sessions])
+    client, car = _filters("live", clients, sessions, names)
     shown = [session for session in sessions if _kept(session, client, car, names)]
     if not sessions:
         st.info("Активных потоков нет")
@@ -107,10 +118,10 @@ def _entries(sessions: list[dict]) -> list[tuple[dict, str, str]]:
 
 
 def _archive(backend: Backend) -> None:
-    entries = _entries(backend.sessions(active=False))
+    entries = _entries(backend.admin_sessions(active=False))
     clients = backend.clients()
     names = _names(clients)
-    client, car = _filters("archive", clients, [_car(session) for session, _, _ in entries])
+    client, car = _filters("archive", clients, [session for session, _, _ in entries], names)
     shown = [item for item in entries if _kept(item[0], client, car, names)]
     if not entries:
         st.info("Записей пока нет. Они появляются после сессии, если сохранилось видео.")
@@ -148,7 +159,7 @@ def _choose(columns: dict, key: str) -> int:
 
 def _show(backend: Backend, item: tuple[dict, str, str]) -> None:
     session, video_url, kind = item
-    events = backend.events(session["session_id"], since=0)
+    events = backend.admin_events(session["session_id"], since=0)
     st.subheader(_car(session))
     st.caption(f"{_when(session.get('created_at', 0))}, {kind}, событий {len(events)}")
     st.iframe(archive_player.html(video_url, events, session["created_at"]), height=720)

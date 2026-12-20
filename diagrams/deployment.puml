@@ -1,32 +1,52 @@
 @startuml deployment
 title Развёртывание
 
-node "Хост" {
-  folder "data" as data
-  folder "models" as models
+node "Оператор" as operator <<device>>
+node "Клиент API" as api <<device>>
+node "Водитель" as driver <<device>>
+node "Источник видео" as source <<device>>
 
-  node "Docker Compose" {
-    artifact "mediamtx :8554/:8888/:8889" as mtx
-    artifact "server :8003" as server
-    artifact "detector :8001" as detector
-    artifact "analyzer :8002" as analyzer
-    artifact "ui :8501" as ui
-    artifact "postgres :5432" as db
+node "Хост" as host <<device>> {
+  artifact "data" as data
+  artifact "models" as models
+  artifact "pgdata" as pgdata
+
+  node "Docker Compose" as compose <<executionEnvironment>> {
+    node "ui :8501" as ui
+    node "server :8003" as server
+    node "detector :8001" as detector
+    node "analyzer :8002" as analyzer
+    node "mediamtx :8554/:8888/:8889/:8189" as mtx
+    node "postgres :5432" as db <<database>>
   }
 }
 
-data -down- server
-data -down- detector
-data -down- ui
-models -down- detector
+operator -- ui : HTTP
+operator -- mtx : WebRTC
+api -- server : HTTP
+api -- mtx : RTSP
+driver -- mtx : WebRTC
+source -- mtx : RTSP
+detector -- mtx : RTSP
+detector -- source : RTSP
 
-ui --> server : HTTP API
-ui --> mtx : WebRTC {id}_out
-server --> db : SQL
-server --> detector : HTTP
-server --> analyzer : HTTP
-detector --> db : SQL
-analyzer --> db : SQL
-server --> mtx : RTSP {id}_out
-detector --> server : POST /frames
+ui -- server : HTTP
+server -- detector : HTTP
+server -- analyzer : HTTP
+server -- db : SQL
+detector -- db : SQL
+analyzer -- db : SQL
+server -- mtx : RTSP
+
+ui ..> data
+server ..> data
+detector ..> data
+mtx ..> data
+detector ..> models
+db ..> pgdata
+
+note right of source
+  Камера может отдать RTSP детектору напрямую.
+  Телефон публикует поток в MediaMTX.
+end note
 @enduml

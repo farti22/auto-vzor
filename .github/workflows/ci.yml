@@ -37,6 +37,7 @@ jobs:
       SERVER_URL: http://server:8000
       DATA_DIR: /tmp
       DATABASE_URL: postgresql://auto_vzor:auto_vzor@localhost:5432/auto_vzor
+      DEMO_API_KEY: key_demo
       MODELS_DIR: /tmp
     steps:
       - uses: actions/checkout@v7
@@ -57,7 +58,7 @@ jobs:
       - name: analyzer
         run: PYTHONPATH=analyzer:. python -m unittest analyzer/tests/test_engine.py
       - name: server
-        run: PYTHONPATH=server:. python -m unittest server/tests/test_streams.py server/tests/test_render.py
+        run: PYTHONPATH=server:. python -m unittest server/tests/test_streams.py server/tests/test_render.py server/tests/test_session_auth.py server/tests/test_car_filter.py server/tests/test_clients.py
       - name: lane
         run: PYTHONPATH=detector:. python -m unittest detector/tests/test_lane.py
 

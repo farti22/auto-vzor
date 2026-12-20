@@ -1,5 +1,6 @@
 # Параметры формы настроек. Описание и дефолт здесь, в БД только изменённые значения.
 
+import os
 import threading
 import time
 from collections.abc import Iterable
@@ -7,6 +8,9 @@ from dataclasses import dataclass
 from typing import Any
 
 import psycopg
+
+# Дебаг только для демо. Вне dev эти наложения выключены.
+DEBUG = ("debug.boxes", "debug.lane", "debug.twinlite", "debug.perf")
 
 
 @dataclass(frozen=True)
@@ -188,27 +192,27 @@ PARAMS: list[Param] = [
         2.0,
         group="Время до столкновения",
     ),
-    # Что рисовать на выходном кадре.
+    # Что рисовать на выходном кадре демо.
     Param(
         "debug.boxes",
-        "Рамки объектов",
+        "Детекции модели (YOLO)",
         "Рамки и подписи объектов на выходном кадре",
         bool,
         True,
         group="Дебаг",
     ),
     Param(
-        "debug.lane",
-        "Область своей полосы",
-        "Жёлтый контур своей полосы, голубые половинки TLC, фиолетовый буфер спереди и точки низа рамок",
+        "debug.twinlite",
+        "Сегментация дороги (TwinLiteNet+)",
+        "Наложение необработанной маски TwinLiteNet+: проезжая часть и разметка",
         bool,
         False,
         group="Дебаг",
     ),
     Param(
-        "debug.twinlite",
-        "Сырой результат TwinLiteNet+",
-        "Наложение необработанной маски TwinLiteNet+: проезжая часть и разметка",
+        "debug.lane",
+        "Контур полосы для анализа",
+        "Жёлтый контур своей полосы, голубые половинки TLC, фиолетовый буфер спереди и точки низа рамок",
         bool,
         False,
         group="Дебаг",
@@ -216,7 +220,7 @@ PARAMS: list[Param] = [
     Param(
         "debug.perf",
         "FPS",
-        "На кадре: FPS и число треков. Время этапов смотрят в метриках",
+        "На кадре: FPS. Время этапов смотрят в метриках",
         bool,
         False,
         group="Дебаг",
@@ -296,7 +300,11 @@ def read_values(database_url: str) -> dict[str, Any]:
             rows = conn.execute("SELECT key, value FROM settings").fetchall()
     except psycopg.Error:
         return dict(DEFAULTS)
-    return merge(rows)
+    values = merge(rows)
+    if os.environ.get("ENV", "dev").strip().lower() != "dev":
+        for key in DEBUG:
+            values[key] = False
+    return values
 
 
 class SettingsView:

@@ -49,7 +49,6 @@ def render(backend: Backend) -> None:
             "Имя": [item["name"] for item in items],
             "Время": [_duration(spent.get(item["client_id"], 0)) for item in items],
             "ID": [item["client_id"][:8] for item in items],
-            "Статус": ["отключён" if item.get("disabled_at") else "активен" for item in items],
         }
     )
     picked = st.dataframe(
@@ -81,27 +80,38 @@ def _create_client(backend: Backend) -> None:
     st.rerun()
 
 
+def _cars(backend: Backend, client_id: str) -> None:
+    rows = backend.admin_cars(client_id)
+    if not rows:
+        st.caption("Машин пока нет")
+        return
+    st.dataframe(
+        pd.DataFrame(
+            {
+                "Машина": [row["car_id"] or "Без машины" for row in rows],
+                "Время": [_duration(row["seconds"]) for row in rows],
+            }
+        ),
+        hide_index=True,
+        width="stretch",
+    )
+
+
 def _keys(backend: Backend, client: dict) -> None:
     if client["client_id"] == "demo":
         st.subheader(client["name"])
-        st.caption("Время запусков со страницы «Демо».")
+        st.caption("Ключ задаётся в DEMO_API_KEY. Время запусков со страницы «Демо».")
+        _cars(backend, client["client_id"])
         return
-    disabled = bool(client.get("disabled_at"))
     title, action = st.columns([4, 1])
     with title:
         st.subheader(client["name"])
     with action:
-        label = "Включить" if disabled else "Отключить"
-        if st.button(label, key=f"toggle_{client['client_id']}"):
-            error = backend.set_client_enabled(client["client_id"], disabled)
-            if error:
-                st.error(error)
-            else:
-                st.rerun()
+        if st.button("Удалить", key=f"drop_{client['client_id']}"):
+            _drop_client(backend, client)
     st.code(client["client_id"], language=None)
-    if disabled:
-        st.caption("Ключи этого клиента не принимаются.")
-    elif st.button("Выпустить ключ"):
+    _cars(backend, client["client_id"])
+    if st.button("Выпустить ключ"):
         st.session_state.pop("issued_key", None)
         st.session_state.pop("key_error", None)
         _issue_key(backend, client["client_id"])
@@ -115,7 +125,6 @@ def _keys(backend: Backend, client: dict) -> None:
         {
             "Префикс": [f"{key['key_prefix']}…" for key in keys],
             "Подпись": [key.get("name") or "" for key in keys],
-            "Статус": ["отозван" if key.get("revoked_at", 0) > 0 else "активен" for key in keys],
             "Создан": [_when(key["created_at"]) for key in keys],
         }
     )
@@ -131,14 +140,25 @@ def _keys(backend: Backend, client: dict) -> None:
     if not selected or selected[0] >= len(keys):
         return
     key = keys[selected[0]]
-    if key.get("revoked_at", 0) > 0:
-        return
-    if st.button("Отозвать", key=f"revoke_{key['key_id']}"):
-        error = backend.revoke_key(key["key_id"])
+    if st.button("Удалить ключ", key=f"drop_key_{key['key_id']}"):
+        error = backend.delete_key(key["key_id"])
         if error:
             st.error(error)
         else:
             st.rerun()
+
+
+@st.dialog("Удалить клиента")
+def _drop_client(backend: Backend, client: dict) -> None:
+    st.write(f"Удалить {client['name']} и его ключи? Идущие потоки закроются.")
+    if not st.button("Удалить", type="primary"):
+        return
+    error = backend.delete_client(client["client_id"])
+    if error:
+        st.error(error)
+        return
+    st.session_state.pop("clients_table", None)
+    st.rerun()
 
 
 @st.dialog("Выпустить ключ")
@@ -162,5 +182,5 @@ def _issue_key(backend: Backend, client_id: str) -> None:
 
     if error := st.session_state.get("key_error"):
         st.error(error)
-    st.text_input("Подпись ключа", placeholder="mobile-bff", key="key_name")
+    st.text_input("Подпись ключа", placeholder="prod env", key="key_name")
     st.button("Выпустить", type="primary", on_click=_create)

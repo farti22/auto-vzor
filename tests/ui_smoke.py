@@ -1,7 +1,7 @@
 # Прогон UI-страниц через AppTest против живого server.
 # Запуск внутри контейнера ui (после `docker compose run -d --no-deps server`):
 #   docker compose run --no-deps --rm -v $PWD:/repo -w /repo/ui \
-#       -e SERVER_URL=http://server:8000 ui python /repo/tests/ui_smoke.py
+#       -e SERVER_URL=http://server:8000 -e DEMO_API_KEY=key_demo ui python /repo/tests/ui_smoke.py
 
 import os
 from pathlib import Path

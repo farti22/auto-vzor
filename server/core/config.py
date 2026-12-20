@@ -5,6 +5,9 @@ from pathlib import Path
 
 DETECTOR_URL = os.environ["DETECTOR_URL"]
 ANALYZER_URL = os.environ["ANALYZER_URL"]
+ENV = os.environ.get("ENV", "dev").strip().lower()
+DEV = ENV == "dev"
+DEMO_API_KEY = os.environ.get("DEMO_API_KEY", "").strip()
 DATA_DIR = Path(os.environ.get("DATA_DIR", "/data"))
 DATABASE_URL = os.environ.get(
     "DATABASE_URL",
