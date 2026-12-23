@@ -54,11 +54,11 @@ jobs:
           uv pip install --system torch --index-url https://download.pytorch.org/whl/cpu
           uv pip install --system opencv-python-headless==5.1.0.95
       - name: contracts
-        run: PYTHONPATH=. python -m unittest contracts/tests/test_settings.py contracts/tests/test_metrics.py contracts/tests/test_corridor.py
+        run: PYTHONPATH=. python -m unittest contracts/tests/test_settings.py contracts/tests/test_metrics.py contracts/tests/test_corridor.py contracts/tests/test_load.py
       - name: analyzer
         run: PYTHONPATH=analyzer:. python -m unittest analyzer/tests/test_engine.py
       - name: server
-        run: PYTHONPATH=server:. python -m unittest server/tests/test_streams.py server/tests/test_render.py server/tests/test_session_auth.py server/tests/test_car_filter.py server/tests/test_clients.py
+        run: PYTHONPATH=server:. python -m unittest server/tests/test_streams.py server/tests/test_render.py server/tests/test_session_auth.py server/tests/test_car_filter.py server/tests/test_clients.py server/tests/test_files.py
       - name: lane
         run: PYTHONPATH=detector:. python -m unittest detector/tests/test_lane.py
 

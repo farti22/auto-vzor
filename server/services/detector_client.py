@@ -4,10 +4,21 @@ import requests
 
 from contracts.schemas import RegisterStream, StartSession
 from core.config import DETECTOR_URL
+from services import ingest
 
 
 def models() -> list[str]:
     return requests.get(f"{DETECTOR_URL}/models", timeout=5).json()
+
+
+def logs(level: str = "", limit: int = 300) -> list[dict]:
+    response = requests.get(
+        f"{DETECTOR_URL}/logs",
+        params={"level": level, "limit": limit},
+        timeout=5,
+    )
+    response.raise_for_status()
+    return response.json()
 
 
 def running() -> list[str]:
@@ -26,7 +37,7 @@ def start(session_id: str, stream: RegisterStream, model: str) -> None:
         session_id=session_id,
         source=stream.source,
         video=stream.video,
-        rtsp_url=stream.rtsp_url,
+        rtsp_url=ingest.pull_url(session_id),
         car_id=stream.car_id,
         model=model,
     )

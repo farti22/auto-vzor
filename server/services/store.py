@@ -7,6 +7,7 @@ from uuid import uuid4
 import psycopg
 from psycopg.rows import dict_row
 
+from contracts.load import POINTS as LOAD_POINTS
 from contracts.metrics import BUCKETS, quantile
 from contracts.schemas import Event, RegisterStream, Session
 from contracts.settings import (
@@ -25,7 +26,6 @@ METRICS_TTL_S = 24 * 3600
 
 def with_urls(session: Session) -> Session:
     session.output_rtsp = outputs.public_rtsp(session.session_id)
-    session.output_hls = outputs.public_hls(session.session_id)
     session.output_webrtc = outputs.public_webrtc(session.session_id)
     return session
 
@@ -363,14 +363,32 @@ def list_metrics(minutes: int = 10) -> dict:
     with _connect() as conn:
         rows = conn.execute(
             """
-            SELECT service, point, n, sum, max, counts
+            SELECT service, point, ts, n, sum, max, counts
             FROM metrics
             WHERE ts >= %s
+            ORDER BY ts
             """,
             (since,),
         ).fetchall()
     folded: dict[tuple[str, str], dict] = {}
+    load: dict[tuple[str, str], dict] = {}
+    series: dict[tuple[float, str], dict] = {}
     for row in rows:
+        if row["point"] in LOAD_POINTS:
+            key = (row["service"], row["point"])
+            slot = load.get(key)
+            if slot is None:
+                load[key] = {"n": row["n"], "sum": row["sum"], "max": row["max"]}
+            else:
+                slot["n"] += row["n"]
+                slot["sum"] += row["sum"]
+                slot["max"] = max(slot["max"], row["max"])
+            item = series.setdefault(
+                (row["ts"], row["service"]),
+                {"ts": row["ts"], "service": row["service"]},
+            )
+            item[row["point"]] = row["sum"] / row["n"]
+            continue
         key = (row["service"], row["point"])
         slot = folded.get(key)
         counts = json.loads(row["counts"])
@@ -401,4 +419,19 @@ def list_metrics(minutes: int = 10) -> dict:
         for (service, point), slot in folded.items()
         if slot["n"]
     ]
-    return {"edges": list(BUCKETS), "stages": stages}
+    resources = []
+    for service in sorted({item[0] for item in load}):
+        row = {"service": service}
+        for point in LOAD_POINTS:
+            slot = load.get((service, point))
+            if slot is None or not slot["n"]:
+                continue
+            row[point] = slot["sum"] / slot["n"]
+            row[f"{point}_max"] = slot["max"]
+        resources.append(row)
+    return {
+        "edges": list(BUCKETS),
+        "stages": stages,
+        "resources": resources,
+        "resource_series": list(series.values()),
+    }

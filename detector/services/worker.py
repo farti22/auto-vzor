@@ -14,7 +14,7 @@ from contracts.corridor import Lane
 from contracts.metrics import Meter
 from contracts.schemas import DetectionResult, StartSession
 from core.settings import cfg
-from services import catalog, corridor_calib, pipeline, server_client, state, tracker
+from services import corridor_calib, pipeline, server_client, state, tracker
 
 log = logging.getLogger("worker")
 _meter = Meter("detector", exporter=server_client.export_metrics)
@@ -51,10 +51,7 @@ def running() -> list[str]:
 
 
 def _open(session: StartSession) -> cv2.VideoCapture:
-    if session.source == "stream" and session.rtsp_url:
-        capture = cv2.VideoCapture(session.rtsp_url, cv2.CAP_FFMPEG)
-    else:
-        capture = cv2.VideoCapture(str(catalog.video_path(session.video)))
+    capture = cv2.VideoCapture(session.rtsp_url, cv2.CAP_FFMPEG)
     capture.set(cv2.CAP_PROP_BUFFERSIZE, 1)
     return capture
 
@@ -242,7 +239,10 @@ def _run(session: StartSession) -> None:
                     _meter.add("source_lag", (time.time() - captured_at) * 1000)
                 state.results[session.session_id] = result
                 debug_mask = lane_png if lane_png and cfg.get("debug.twinlite") else None
-                server_client.offer(result, _jpeg(frame), debug_mask)
+                started = time.perf_counter()
+                preview = _jpeg(frame)
+                _meter.add("jpeg", (time.perf_counter() - started) * 1000)
+                server_client.offer(result, preview, debug_mask)
             except Exception:
                 log.exception("кадр сессии %s", session.session_id[:8])
     finally:
@@ -251,36 +251,26 @@ def _run(session: StartSession) -> None:
 
 
 def _read_loop(session: StartSession, latest: _LatestFrame, stop: threading.Event) -> None:
-    """Читаем источник и держим последний кадр. Файл доигрываем
-    (done + стоп). Поток переподключаем при обрыве."""
-    stream = session.source == "stream"
+    """Читаем RTSP и держим последний кадр. Конечный вход доигрываем
+    (done + стоп). Живой поток переподключаем при обрыве."""
+    live = session.source == "stream"
     while not stop.is_set():
         capture = _open(session)
         if not capture.isOpened():
             log.error("Не открылся источник сессии %s", session.session_id)
             time.sleep(4)
             continue
-        # Файл крутим в темпе источника (не быстрее VIDEO_FPS). Поток без sleep:
-        # лишний буфер сбрасывается слотом latest + лимитом в _run.
-        pace = 0.0
-        if not stream:
-            fps = capture.get(cv2.CAP_PROP_FPS) or VIDEO_FPS
-            if fps <= 0:
-                fps = VIDEO_FPS
-            pace = 1.0 / min(fps, VIDEO_FPS)
-        log.info("источник сессии %s (pace %.0f ms)", session.session_id[:8], pace * 1000)
+        log.info("источник сессии %s", session.session_id[:8])
         while not stop.is_set():
             ok, frame = capture.read()
             if not ok:
                 break
             latest.set(frame)
-            if pace:
-                time.sleep(pace)
         capture.release()
         if stop.is_set():
             return
-        if not stream:
-            log.info("файл завершен, сессия %s", session.session_id[:8])
+        if not live:
+            log.info("вход завершен, сессия %s", session.session_id[:8])
             server_client.done(session.session_id)
             stop.set()
             return

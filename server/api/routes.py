@@ -24,8 +24,18 @@ from contracts.schemas import (
     Session,
 )
 from contracts.settings import DEBUG
-from core.config import DEV, RECORDINGS_DIR, VIDEOS_DIR
-from services import clients, detector_client, frames, outstream, store, streams
+from core.config import DEV, VIDEOS_DIR
+from services import (
+    clients,
+    detector_client,
+    files,
+    frames,
+    ingest,
+    logs,
+    outstream,
+    store,
+    streams,
+)
 
 TAG_COMMON = "Общая"
 TAG_CLIENT = "Клиент"
@@ -123,6 +133,18 @@ def metrics(minutes: int = 10) -> dict:
     return store.list_metrics(minutes)
 
 
+@router.get("/logs", tags=[TAG_ADMIN], summary="Логи")
+def list_logs(
+    service: Annotated[str, Query(description="server, detector или пусто: оба")] = "",
+    level: Annotated[str, Query(description="Минимальный уровень или пусто: все")] = "",
+    limit: Annotated[int, Query(ge=1, le=500, description="Сколько последних строк")] = 300,
+) -> list[dict]:
+    """Хвост логов server и detector. Для страницы наблюдаемости."""
+    if service not in ("", "server", "detector"):
+        raise HTTPException(400, "неизвестный сервис")
+    return logs.read(service, level, limit)
+
+
 @router.get("/clients", tags=[TAG_ADMIN], summary="Клиенты")
 def list_clients() -> list[Client]:
     """Клиенты внешнего API."""
@@ -188,7 +210,7 @@ def create_stream(
     stream: OpenStream,
     caller: Annotated[dict, Depends(require_client)],
 ) -> Session:
-    """RTSP. Заголовок `X-Api-Key`. Модель выбирает сервер. В ответе адрес выходного потока."""
+    """RTSP через MediaMTX. Заголовок `X-Api-Key`. Модель выбирает сервер. В ответе адрес выходного потока."""
     try:
         return streams.register(
             RegisterStream(source="stream", rtsp_url=stream.rtsp_url, car_id=stream.car_id),
@@ -263,23 +285,33 @@ def _file_response(path: Path | None, missing: str) -> FileResponse:
     return FileResponse(path, media_type="video/mp4")
 
 
+def _upload_chunks(upload: UploadFile):
+    while chunk := upload.file.read(1024 * 1024):
+        yield chunk
+
+
+@router.post("/videos", tags=[TAG_ADMIN], summary="Загрузить исходное видео")
+async def upload_video(file: UploadFile) -> dict:
+    """Принять ролик для демо: сначала временный файл, потом data/videos."""
+    if not DEV:
+        raise HTTPException(404, "Не найдено")
+    try:
+        name = await run_in_threadpool(files.save_video, file.filename or "", _upload_chunks(file))
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    return {"name": name}
+
+
 @router.get("/videos/{name}", tags=[TAG_ADMIN], summary="Исходное видео")
 def video(name: str) -> FileResponse:
     """Исходное видео для архива. Отдаётся с Range, плеер может перематывать."""
     return _file_response(VIDEOS_DIR / Path(name).name, "Видео не найдено")
 
 
-def _recording_file(session_id: str) -> Path | None:
-    """Последний файл сессии. В имени время начала, поэтому последний по имени и есть последний по времени."""
-    name = Path(session_id).name
-    files = sorted(RECORDINGS_DIR.glob(f"*/*_{name}_out.mp4"))
-    return files[-1] if files else None
-
-
 @router.get("/recordings/{session_id}", tags=[TAG_ADMIN], summary="Запись")
 def recording(session_id: str) -> FileResponse:
     """Запись выходного потока из MediaMTX, последний файл."""
-    return _file_response(_recording_file(session_id), "Запись не найдена")
+    return _file_response(files.recording_file(session_id), "Запись не найдена")
 
 
 @router.get("/events", tags=[TAG_CLIENT], summary="События")
@@ -317,8 +349,9 @@ async def push_frame(
 
 @router.post("/sessions/{session_id}/done", tags=[TAG_INTERNAL], summary="Сессия завершена")
 def session_done(session_id: str) -> dict:
-    """Файл доигран: помечаем сессию завершённой и гасим выходной ffmpeg."""
+    """Файл доигран: помечаем сессию завершённой и гасим входной и выходной ffmpeg."""
     store.mark_done(session_id)
+    ingest.stop(session_id)
     outstream.stop(session_id)
     return {"status": "ok"}
 
@@ -360,6 +393,18 @@ def admin_sessions(
 ) -> list[Session]:
     """Все сессии. Только для внутренней админки."""
     return store.list_sessions(active_only=active)
+
+
+@router.get("/admin/archive", tags=[TAG_ADMIN], summary="Архив для админки")
+def admin_archive() -> list[dict]:
+    """Сессии, у которых есть запись выхода или исходный файл."""
+    items = []
+    for session in store.list_sessions(active_only=False):
+        if files.recording_file(session.session_id):
+            items.append({"session": session, "kind": "recording"})
+        elif session.video:
+            items.append({"session": session, "kind": "source"})
+    return items
 
 
 @router.get("/admin/sessions/{session_id}", tags=[TAG_ADMIN], summary="Сессия для админки")

@@ -27,7 +27,6 @@ print("Демо: OK")
 open("/tmp/sett_smoke.py", "w").write(
     "import os\n"
     'os.environ.setdefault("SERVER_URL", "' + SERVER + '")\n'
-    'os.environ.setdefault("DATA_DIR", "/tmp")\n'
     "import streamlit as st\n"
     "from services.backend import Backend\n"
     "from views import settings as settings_view\n"
@@ -67,7 +66,6 @@ print("reset all: server на дефолтах")
 open("/tmp/mon_smoke.py", "w").write(
     "import os\n"
     'os.environ.setdefault("SERVER_URL", "' + SERVER + '")\n'
-    'os.environ.setdefault("DATA_DIR", "/tmp")\n'
     "import streamlit as st\n"
     "from services.backend import Backend\n"
     "from views import monitoring\n"
@@ -88,7 +86,6 @@ print("GET /videos/dtp_1.mp4:", response.status_code)
 open("/tmp/arc_smoke.py", "w").write(
     "import os\n"
     'os.environ.setdefault("SERVER_URL", "' + SERVER + '")\n'
-    'os.environ.setdefault("DATA_DIR", "/tmp")\n'
     "import streamlit as st\n"
     "from services.backend import Backend\n"
     "from views import archive\n"

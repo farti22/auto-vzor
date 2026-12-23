@@ -1,10 +1,9 @@
-# JPEG в ffmpeg, дальше RTSP в MediaMTX ({session_id}_out). Нужен ровный FPS.
+# Сырые кадры в ffmpeg, дальше RTSP в MediaMTX ({session_id}_out). Нужен ровный FPS.
 
 import logging
 import subprocess
 import threading
 import time
-from io import BytesIO
 
 from PIL import Image
 
@@ -18,22 +17,29 @@ _meter = Meter("outstream", exporter=store.export_metrics)
 # Выходной тик под видео с детектора (там же потолок VIDEO_FPS).
 FPS = 30
 _TICK = 1.0 / FPS
+_STANDBY = (1280, 720)
 
-# session_id -> (jpeg, ts push на server, captured_at из источника)
-_latest: dict[str, tuple[bytes, float, float]] = {}
+# session_id -> (rgb bytes, width, height, ts push на server, captured_at из источника)
+_latest: dict[str, tuple[bytes, int, int, float, float]] = {}
 _stopped: set[str] = set()
 _lock = threading.Lock()
 _writers: dict[str, threading.Thread] = {}
 _procs: dict[str, subprocess.Popen] = {}
 
 
-def push(session_id: str, jpeg: bytes, captured_at: float = 0.0) -> None:
-    if not MEDIAMTX_RTSP or not jpeg:
+def push(
+    session_id: str,
+    frame: bytes,
+    width: int,
+    height: int,
+    captured_at: float = 0.0,
+) -> None:
+    if not MEDIAMTX_RTSP or not frame or width < 2 or height < 2:
         return
     with _lock:
         if session_id in _stopped:
             return
-        _latest[session_id] = (jpeg, time.time(), captured_at)
+        _latest[session_id] = (frame, width, height, time.time(), captured_at)
     _ensure_writer(session_id)
 
 
@@ -53,10 +59,9 @@ def stop(session_id: str) -> None:
 
 def standby(session_id: str) -> None:
     """Один кадр, чтобы путь уже был, когда плеер откроется. Паузы нет."""
-    image = Image.new("RGB", (1280, 720), (0, 0, 0))
-    buf = BytesIO()
-    image.save(buf, format="JPEG", quality=70)
-    push(session_id, buf.getvalue())
+    width, height = _STANDBY
+    frame = Image.new("RGB", (width, height), (0, 0, 0)).tobytes()
+    push(session_id, frame, width, height)
 
 
 def _ensure_writer(session_id: str) -> None:
@@ -71,7 +76,7 @@ def _ensure_writer(session_id: str) -> None:
         thread.start()
 
 
-def _spawn(session_id: str) -> subprocess.Popen:
+def _spawn(session_id: str, width: int, height: int) -> subprocess.Popen:
     proc = subprocess.Popen(
         [
             "ffmpeg",
@@ -79,7 +84,11 @@ def _spawn(session_id: str) -> subprocess.Popen:
             "-loglevel",
             "error",
             "-f",
-            "image2pipe",
+            "rawvideo",
+            "-pix_fmt",
+            "rgb24",
+            "-s",
+            f"{width}x{height}",
             "-framerate",
             str(FPS),
             "-i",
@@ -112,12 +121,6 @@ def _spawn(session_id: str) -> subprocess.Popen:
     return proc
 
 
-def _size(jpeg: bytes) -> tuple[int, int]:
-    """Ширина и высота. Смена размера на лету перезапускает ffmpeg."""
-    with Image.open(BytesIO(jpeg)) as image:
-        return image.size
-
-
 def _write_loop(session_id: str) -> None:
     proc: subprocess.Popen | None = None
     last: bytes | None = None
@@ -134,11 +137,11 @@ def _write_loop(session_id: str) -> None:
             captured_at = 0.0
             current = size
             if frame is not None:
-                captured_at = frame[2]
+                captured_at = frame[4]
                 if frame[0] is not source:
                     source = frame[0]
                     last = source
-                    current = _size(source)
+                    current = (frame[1], frame[2])
             if last is None or current is None:
                 time.sleep(_TICK)
                 continue
@@ -150,10 +153,12 @@ def _write_loop(session_id: str) -> None:
                     except OSError:
                         pass
                     proc.terminate()
-                proc = _spawn(session_id)
+                proc = _spawn(session_id, current[0], current[1])
                 size = current
                 warm = 5
 
+            write_wall = time.time()
+            encode_started = time.perf_counter()
             try:
                 proc.stdin.write(last)
                 proc.stdin.flush()
@@ -163,13 +168,13 @@ def _write_loop(session_id: str) -> None:
                     _procs.pop(session_id, None)
                 proc = None
                 continue
+            _meter.add("encode", (time.perf_counter() - encode_started) * 1000)
 
-            if frame is not None and frame[1] != last_ts:
-                now = time.time()
-                last_ts = frame[1]
-                _meter.add("accept->ffmpeg", (now - frame[1]) * 1000)
+            if frame is not None and frame[3] != last_ts:
+                last_ts = frame[3]
+                _meter.add("accept->ffmpeg", (write_wall - frame[3]) * 1000)
                 if captured_at > 0:
-                    _meter.add("source_lag", (now - captured_at) * 1000)
+                    _meter.add("source_lag", (time.time() - captured_at) * 1000)
 
             if warm > 0:
                 warm -= 1

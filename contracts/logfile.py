@@ -1,11 +1,20 @@
-# Общий файловый журнал: server и detector пишут в один каталог, UI его читает.
+# Файловый журнал сервиса. Хвост читает сам сервис, UI получает строки через server.
 
 import logging
+import re
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
 _NOISE = ("/frames", "/metrics", "/health")
 _handlers: dict[str, logging.Handler] = {}
+_LINE = re.compile(
+    r"^(?P<time>\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}),\d+ "
+    r"(?P<level>DEBUG|INFO|WARNING|ERROR|CRITICAL) "
+    r"(?P<logger>\S+) "
+    r"(?P<message>.*)$"
+)
+_RANK = {"DEBUG": 10, "INFO": 20, "WARNING": 30, "ERROR": 40, "CRITICAL": 50}
+_TAIL = 200_000
 
 
 class _Keep(logging.Filter):
@@ -41,3 +50,35 @@ def attach(path: str, *, access: bool = False) -> None:
         if any(getattr(item, "baseFilename", None) == resolved for item in logger.handlers):
             continue
         logger.addHandler(handler)
+
+
+def read(path: Path, service: str, level: str = "", limit: int = 300) -> list[dict]:
+    if not path.is_file():
+        return []
+    minimum = _RANK.get(level, 0)
+    rows = []
+    for line in _tail(path).splitlines():
+        match = _LINE.match(line)
+        if match is None:
+            continue
+        if minimum and _RANK[match["level"]] < minimum:
+            continue
+        rows.append(
+            {
+                "time": match["time"][11:],
+                "sort": match["time"],
+                "service": service,
+                "level": match["level"],
+                "logger": match["logger"],
+                "message": match["message"],
+            }
+        )
+    rows.sort(key=lambda row: row["sort"], reverse=True)
+    return rows[:limit]
+
+
+def _tail(path: Path) -> str:
+    with path.open("rb") as handle:
+        handle.seek(0, 2)
+        handle.seek(max(0, handle.tell() - _TAIL))
+        return handle.read().decode("utf-8", errors="replace")

@@ -16,7 +16,9 @@ DATABASE_URL = os.environ.get(
 VIDEOS_DIR = DATA_DIR / "videos"
 # Записи MediaMTX: data/recordings/ГГГГ-ММ-ДД/ЧЧ-ММ-СС-мкс_{session_id}_out.mp4
 RECORDINGS_DIR = DATA_DIR / "recordings"
+LOGS_DIR = DATA_DIR / "logs"
+VIDEO_SUFFIXES = {".mp4", ".avi", ".mkv", ".webm", ".mov"}
 MEDIAMTX_RTSP = os.environ.get("MEDIAMTX_RTSP", "")
+MEDIAMTX_API = os.environ.get("MEDIAMTX_API", "")
 MEDIAMTX_RTSP_PUBLIC = os.environ.get("MEDIAMTX_RTSP_PUBLIC", "rtsp://localhost:8554")
-MEDIAMTX_HLS_PUBLIC = os.environ.get("MEDIAMTX_HLS_PUBLIC", "http://localhost:8888")
 MEDIAMTX_WEBRTC_PUBLIC = os.environ.get("MEDIAMTX_WEBRTC_PUBLIC", "http://localhost:8889")

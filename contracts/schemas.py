@@ -66,10 +66,10 @@ class DetectionResult(BaseModel):
 
 
 class StartSession(BaseModel):
-    """Детектор начинает разбор уже известной сессии."""
+    """Детектор начинает разбор уже известной сессии. Источник всегда RTSP."""
 
     session_id: str
-    source: Source = "file"
+    source: Source = "stream"
     video: str = ""
     rtsp_url: str = ""
     car_id: str = ""
@@ -145,7 +145,6 @@ class Session(BaseModel):
     created_at: float
     finished_at: float = 0
     output_rtsp: str = ""
-    output_hls: str = ""
     output_webrtc: str = ""
 
 

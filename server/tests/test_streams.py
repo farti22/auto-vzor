@@ -44,9 +44,23 @@ class StreamsTest(unittest.TestCase):
         stream = RegisterStream(source="file", video=session.video, model=session.model)
         with (
             patch.object(streams.store, "get_session", return_value=session),
+            patch.object(streams.ingest, "start") as ingest_start,
             patch.object(streams.detector_client, "start") as start,
         ):
             streams._start_file(session, stream, session.model)
+        ingest_start.assert_called_once_with(session.session_id, session.video)
+        start.assert_called_once_with(session.session_id, stream, session.model)
+
+    def test_stream_is_pulled_through_mediamtx(self) -> None:
+        session = _session("stream")
+        stream = RegisterStream(source="stream", rtsp_url=session.rtsp_url, model=session.model)
+        with (
+            patch.object(streams.store, "get_session", return_value=session),
+            patch.object(streams.ingest, "pull") as pull,
+            patch.object(streams.detector_client, "start") as start,
+        ):
+            streams._launch(session, stream, session.model)
+        pull.assert_called_once_with(session.session_id, session.rtsp_url)
         start.assert_called_once_with(session.session_id, stream, session.model)
 
     def test_reconcile_schedules_file_start(self) -> None:

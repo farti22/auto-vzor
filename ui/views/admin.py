@@ -1,13 +1,13 @@
 # Демо: слева запуск сессии, справа плеер и события.
 
+from pathlib import Path
+
 import pandas as pd
 import streamlit as st
 
-from core.config import VIDEO_SUFFIXES, VIDEOS_DIR
 from services.backend import Backend
 from utils.clock import format_ts
 from utils.session import session_label
-from utils.video import save_upload
 
 _EVENT_FEED_MAX = 40
 
@@ -48,12 +48,20 @@ def _launch(backend: Backend, models: list[str]) -> None:
     if source == "file":
         uploaded = st.file_uploader(
             "Видео",
-            type=[s.lstrip(".") for s in VIDEO_SUFFIXES],
+            type=["mp4", "avi", "mkv", "webm", "mov"],
             key="test_upload",
         )
-        video = save_upload(uploaded) or ""
-        if video:
-            st.video(str(VIDEOS_DIR / video))
+        if uploaded is not None:
+            stamp = f"{uploaded.name}:{uploaded.size}"
+            if st.session_state.get("uploaded_video") != stamp:
+                error = backend.upload_video(uploaded)
+                if error:
+                    st.error(error)
+                else:
+                    st.session_state["uploaded_video"] = stamp
+            if st.session_state.get("uploaded_video") == stamp:
+                video = Path(uploaded.name).name
+                st.video(uploaded)
     else:
         rtsp_url = st.text_input(
             "RTSP URL",
@@ -62,6 +70,9 @@ def _launch(backend: Backend, models: list[str]) -> None:
         )
 
     if st.button("Запустить", type="primary"):
+        if source == "file" and not video:
+            st.error("Загрузите видео")
+            return
         result = backend.register(
             source,
             video=video,
@@ -141,7 +152,6 @@ def _watch(backend: Backend, session: dict) -> None:
     live(backend, session_id)
     with st.expander("Ссылки для проверки"):
         st.text_input("WebRTC", value=session["output_webrtc"], disabled=True)
-        st.text_input("HLS", value=session["output_hls"], disabled=True)
         st.text_input(
             "Экран водителя",
             value=f"?session={session_id}",

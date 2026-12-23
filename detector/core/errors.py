@@ -5,8 +5,8 @@ class ModelNotFound(Exception):
     """Нет такого файла модели."""
 
 
-class VideoNotFound(Exception):
-    """Нет такого видео на диске."""
+class StreamMissing(Exception):
+    """Нет RTSP-адреса источника."""
 
 
 class ModelLoadError(Exception):

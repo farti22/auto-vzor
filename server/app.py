@@ -12,9 +12,10 @@ from fastapi.responses import HTMLResponse, JSONResponse
 logging.basicConfig(level=logging.INFO)
 
 from api.routes import TAG_ADMIN, TAG_CLIENT, TAG_COMMON, TAG_INTERNAL, router
+from contracts.load import start as start_load
 from contracts.logfile import attach
 from core.config import DATA_DIR
-from services.store import init
+from services.store import export_metrics, init
 from services.streams import reconcile_sessions
 
 init()
@@ -43,6 +44,7 @@ _TAGS = [
 @asynccontextmanager
 async def _lifespan(_app: FastAPI):
     attach(str(DATA_DIR / "logs" / "server.log"), access=True)
+    start_load("server", export_metrics)
     yield
 
 
@@ -56,7 +58,7 @@ app = FastAPI(
         "Как ходить в API:\n"
         "1. `GET /health`, аутентификация не нужна;\n"
         "2. Остальные запросы клиента с заголовком `X-Api-Key`;\n"
-        "3. `POST /streams` с `rtsp_url` и необязательным `car_id`, в ответе `session_id` и URL выхода;\n"
+        "3. `POST /streams` с `rtsp_url` и необязательным `car_id`. Сервер забирает поток через MediaMTX. В ответе `session_id` и URL выхода;\n"
         "4. `GET /sessions?car_id=`, `GET /sessions/{session_id}/detections`, "
         "`GET /events?session_id=&car_id=&since=` и `GET /cars`;\n"
         "5. `DELETE /streams/{session_id}`, закрыть свою сессию."
@@ -120,7 +122,6 @@ _FIELD_RU = {
     "created_at": "Создана",
     "finished_at": "Завершена",
     "output_rtsp": "RTSP выхода",
-    "output_hls": "HLS выхода",
     "output_webrtc": "WebRTC выхода",
     "frame_id": "Номер кадра",
     "timestamp": "Время",

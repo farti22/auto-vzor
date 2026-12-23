@@ -3,13 +3,13 @@
 import pandas as pd
 import streamlit as st
 
-from core.config import DATA_DIR, SERVER_PUBLIC_URL
+from core.config import SERVER_PUBLIC_URL
 from services.backend import Backend
 from utils import archive_player
 from utils.clock import format_ts
 
-_RECORDINGS_DIR = DATA_DIR / "recordings"
 _SOURCE = {"file": "Файл", "stream": "RTSP"}
+_KIND = {"recording": "Запись", "source": "Исходник"}
 _ALL = "Все"
 
 
@@ -99,26 +99,24 @@ def _watch(session: dict) -> None:
     st.subheader(_car(session))
     st.caption(f"{_when(session.get('created_at', 0))}, {_source(session)}")
     st.iframe(session["output_webrtc"], height=480)
-    with st.expander("Ссылка HLS"):
-        st.code(session.get("output_hls") or "", language=None)
 
 
-def _entries(sessions: list[dict]) -> list[tuple[dict, str, str]]:
+def _entries(items: list[dict]) -> list[tuple[dict, str, str]]:
     """Сессии, у которых есть что включить: запись выхода или исходный файл."""
     entries = []
-    for session in sessions:
-        name = session["session_id"]
-        if _RECORDINGS_DIR.is_dir() and any(_RECORDINGS_DIR.glob(f"*/*_{name}_out.mp4")):
+    for item in items:
+        session = item["session"]
+        kind = _KIND[item["kind"]]
+        if item["kind"] == "recording":
             url = f"{SERVER_PUBLIC_URL}/recordings/{session['session_id']}"
-            entries.append((session, url, "Запись"))
-        elif session["video"]:
+        else:
             url = f"{SERVER_PUBLIC_URL}/videos/{session['video']}"
-            entries.append((session, url, "Исходник"))
+        entries.append((session, url, kind))
     return entries
 
 
 def _archive(backend: Backend) -> None:
-    entries = _entries(backend.admin_sessions(active=False))
+    entries = _entries(backend.admin_archive())
     clients = backend.clients()
     names = _names(clients)
     client, car = _filters("archive", clients, [session for session, _, _ in entries], names)

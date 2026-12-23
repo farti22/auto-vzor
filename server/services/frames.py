@@ -4,8 +4,10 @@ import logging
 import threading
 import time
 from dataclasses import dataclass
+from io import BytesIO
 
 import requests
+from PIL import Image
 
 from contracts.metrics import Meter
 from contracts.schemas import DetectionResult, Event
@@ -16,7 +18,8 @@ from services import clients, outstream, render, store
 log = logging.getLogger("frames")
 _meter = Meter("server", exporter=store.export_metrics)
 last: dict[str, DetectionResult] = {}
-previews: dict[str, bytes] = {}
+# Последний отрисованный кадр: RGB bytes, ширина, высота.
+_drawn: dict[str, tuple[bytes, int, int]] = {}
 # session_id -> входящий FPS (EMA).
 _perf: dict[str, dict[str, float]] = {}
 _session = requests.Session()
@@ -140,8 +143,15 @@ def _paint(job: _PaintJob) -> None:
         perf=perf,
         twinlite_img=job.twinlite or None,
     )
-    previews[result.session_id] = picture
-    outstream.push(result.session_id, picture, captured_at=result.captured_at)
+    raw = picture.tobytes()
+    _drawn[result.session_id] = (raw, picture.width, picture.height)
+    outstream.push(
+        result.session_id,
+        raw,
+        picture.width,
+        picture.height,
+        captured_at=result.captured_at,
+    )
     _meter.add("store+render+push", (time.perf_counter() - started) * 1000)
 
 
@@ -150,4 +160,10 @@ def last_result(session_id: str) -> DetectionResult | None:
 
 
 def preview(session_id: str) -> bytes | None:
-    return previews.get(session_id)
+    drawn = _drawn.get(session_id)
+    if drawn is None:
+        return None
+    raw, width, height = drawn
+    output = BytesIO()
+    Image.frombytes("RGB", (width, height), raw).save(output, format="JPEG", quality=75)
+    return output.getvalue()

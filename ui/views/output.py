@@ -1,4 +1,4 @@
-# Экран водителя: WebRTC-плеер. HLS остаётся ссылкой.
+# Экран водителя: WebRTC-плеер.
 # События забираются через GET /events.
 
 import streamlit as st
@@ -13,5 +13,4 @@ def render(backend: Backend, session_id: str) -> None:
         return
     st.markdown(session["output_webrtc"])
     st.iframe(session["output_webrtc"], height=460)
-    st.markdown(session["output_hls"])
     st.caption("События для системы: GET /events?session_id=&car_id=")

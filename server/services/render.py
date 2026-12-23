@@ -1,4 +1,4 @@
-# Рамки и подписи на JPEG перед отправкой в HLS.
+# Рамки и подписи на кадре перед выходным потоком.
 # У клиента на кадре только уведомления. Дебаг рисуется на демо.
 
 from functools import lru_cache
@@ -233,7 +233,7 @@ def compose(
     show_meta: bool = True,
     perf: dict | None = None,
     twinlite_img: bytes | None = None,
-) -> bytes:
+) -> Image.Image:
     image = Image.open(BytesIO(preview)).convert("RGBA")
     result = _preview_result(result, image.width, image.height)
     if show_twinlite and twinlite_img:
@@ -324,6 +324,4 @@ def compose(
             cursor += _span(draw, percent, debug_bold)[0]
         draw.text((cursor, line_y), rest, fill=(210, 210, 210), font=event_debug_font)
 
-    output = BytesIO()
-    image.convert("RGB").save(output, format="JPEG", quality=75)
-    return output.getvalue()
+    return image.convert("RGB")

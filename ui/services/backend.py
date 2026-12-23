@@ -15,6 +15,22 @@ class Backend:
         except requests.RequestException:
             return []
 
+    def upload_video(self, uploaded) -> str | None:
+        try:
+            response = requests.post(
+                f"{SERVER_URL}/videos",
+                files={"file": (uploaded.name, uploaded.getvalue(), uploaded.type)},
+                timeout=120,
+            )
+        except requests.RequestException:
+            return "Server не ответил"
+        if response.ok:
+            return None
+        try:
+            return str(response.json().get("detail", response.text))
+        except ValueError:
+            return response.text
+
     def register(
         self,
         source: str,
@@ -80,6 +96,9 @@ class Backend:
             timeout=5,
         ).json()
 
+    def admin_archive(self) -> list[dict]:
+        return requests.get(f"{SERVER_URL}/admin/archive", timeout=5).json()
+
     def admin_session(self, session_id: str) -> dict | None:
         response = requests.get(f"{SERVER_URL}/admin/sessions/{session_id}", timeout=5)
         return response.json() if response.ok else None
@@ -116,7 +135,17 @@ class Backend:
                 timeout=5,
             ).json()
         except requests.RequestException:
-            return {"edges": [], "stages": []}
+            return {"edges": [], "stages": [], "resources": [], "resource_series": []}
+
+    def logs(self, service: str = "", level: str = "", limit: int = 300) -> list[dict]:
+        try:
+            return requests.get(
+                f"{SERVER_URL}/logs",
+                params={"service": service, "level": level, "limit": limit},
+                timeout=5,
+            ).json()
+        except requests.RequestException:
+            return []
 
     def settings(self) -> list[dict]:
         return requests.get(f"{SERVER_URL}/settings", timeout=5).json()

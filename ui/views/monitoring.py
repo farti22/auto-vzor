@@ -1,31 +1,32 @@
 # Наблюдаемость: задержка кадра, время этапов и хвост лог-файлов.
 
+import altair as alt
 import pandas as pd
 import streamlit as st
 
-from core.config import DATA_DIR
 from services.backend import Backend
-from utils.logs import read as read_logs
 
 _WINDOWS = {"1 мин": 1, "5 мин": 5, "10 мин": 10, "30 мин": 30, "1 ч": 60, "сутки": 24 * 60}
 _LOG_LIMITS = [50, 100, 200, 300, 500]
 
 # (service, point, подпись). Порядок как у кадра по пайплайну.
 _LAG_STAGES = [
-    ("detector", "source_lag", "После обработки на детекторе"),
-    ("server", "source_lag", "Когда кадр принял server"),
-    ("outstream", "source_lag", "Перед записью в ffmpeg"),
+    ("detector", "source_lag", "[detector] После обработки"),
+    ("server", "source_lag", "[server] Кадр принят"),
+    ("outstream", "source_lag", "[server] Перед записью в ffmpeg"),
 ]
 _WORK_STAGES = [
-    ("detector", "yolo.preprocess", "YOLO: подготовка"),
-    ("detector", "yolo.inference", "YOLO: инференс"),
-    ("detector", "yolo.postprocess", "YOLO: разбор"),
-    ("detector", "twinlite", "TwinLite (полоса)"),
-    ("detector", "send_to_server", "Отправка на server"),
-    ("server", "detector->server", "Доставка с detector на server"),
-    ("server", "analyzer_http", "Анализатор"),
-    ("server", "store+render+push", "Рендер и выдача кадра"),
-    ("outstream", "accept->ffmpeg", "Очередь до ffmpeg"),
+    ("detector", "yolo.preprocess", "[detector] YOLO: подготовка"),
+    ("detector", "yolo.inference", "[detector] YOLO: инференс"),
+    ("detector", "yolo.postprocess", "[detector] YOLO: разбор"),
+    ("detector", "twinlite", "[detector] TwinLite (полоса)"),
+    ("detector", "jpeg", "[detector] JPEG кадра"),
+    ("detector", "send_to_server", "[Транспорт или Сеть] Отправка на server"),
+    ("server", "detector->server", "[Транспорт или Сеть] Доставка на server"),
+    ("server", "analyzer_http", "[analyzer] Запрос"),
+    ("server", "store+render+push", "[server] Рендер и выдача кадра"),
+    ("outstream", "accept->ffmpeg", "[server] Очередь до ffmpeg"),
+    ("outstream", "encode", "[server] Кодирование выхода"),
 ]
 
 
@@ -34,7 +35,7 @@ def render(backend: Backend) -> None:
     with tab_metrics:
         _metrics(backend)
     with tab_logs:
-        _logs()
+        _logs(backend)
 
 
 def _lookup(stages: list[dict]) -> dict[tuple[str, str], dict]:
@@ -54,7 +55,9 @@ def _metrics(backend: Backend) -> None:
     by_key = _lookup(payload.get("stages") or [])
     lag_rows = _rows(_LAG_STAGES, by_key)
     work_rows = _rows(_WORK_STAGES, by_key)
-    if not lag_rows and not work_rows:
+    resources = payload.get("resources") or []
+    series = payload.get("resource_series") or []
+    if not lag_rows and not work_rows and not resources:
         st.info("Замеров пока нет. Запустите поток и подождите около 10 секунд.")
         return
 
@@ -71,8 +74,57 @@ def _metrics(backend: Backend) -> None:
     if work_rows:
         st.markdown("**Время этапов, мс**")
         work = _work_table(work_rows)
-        st.bar_chart(work.set_index("этап")[["avg", "p95"]], height=280)
+        st.altair_chart(_work_pie(work), width="stretch")
         st.dataframe(_highlight_top(work), width="stretch", hide_index=True)
+
+    if resources:
+        _resources(resources, series)
+
+
+def _resources(rows: list[dict], series: list[dict]) -> None:
+    """CPU, память и GPU по сервисам за выбранное окно."""
+    st.markdown("**Нагрузка**")
+    st.caption("CPU: 100% это одно ядро. Память: RSS процесса вместе с ffmpeg.")
+    has_gpu = any("gpu" in row for row in rows)
+    table = []
+    for row in rows:
+        item = {
+            "сервис": row["service"],
+            "CPU %": round(row.get("cpu", 0.0), 1),
+            "CPU max": round(row.get("cpu_max", 0.0), 1),
+            "RAM МБ": round(row.get("rss_mb", 0.0), 1),
+            "RAM max": round(row.get("rss_mb_max", 0.0), 1),
+        }
+        if has_gpu:
+            item["GPU %"] = round(row["gpu"], 1) if "gpu" in row else None
+            item["GPU МБ"] = round(row["gpu_mem_mb"], 1) if "gpu_mem_mb" in row else None
+        table.append(item)
+    st.dataframe(pd.DataFrame(table), width="stretch", hide_index=True)
+    if not series:
+        return
+    frame = pd.DataFrame(series)
+    frame["время"] = pd.to_datetime(frame["ts"], unit="s")
+    cpu, ram = st.columns(2)
+    with cpu:
+        st.altair_chart(_load_chart(frame, "cpu", "CPU %"), width="stretch")
+    with ram:
+        st.altair_chart(_load_chart(frame, "rss_mb", "RAM МБ"), width="stretch")
+    if has_gpu and "gpu" in frame:
+        st.altair_chart(_load_chart(frame.dropna(subset=["gpu"]), "gpu", "GPU %"), width="stretch")
+
+
+def _load_chart(frame: pd.DataFrame, field: str, title: str) -> alt.Chart:
+    data = frame.dropna(subset=[field])
+    return (
+        alt.Chart(data)
+        .mark_line()
+        .encode(
+            x=alt.X("время:T", title=None),
+            y=alt.Y(f"{field}:Q", title=title),
+            color=alt.Color("service:N", title=None),
+        )
+        .properties(height=180)
+    )
 
 
 def _rows(spec: list[tuple[str, str, str]], by_key: dict[tuple[str, str], dict]) -> list[dict]:
@@ -135,6 +187,38 @@ def _work_table(rows: list[dict]) -> pd.DataFrame:
     )
 
 
+def _work_pie(work: pd.DataFrame) -> alt.Chart:
+    """Круг: доля среднего времени этапа от суммы avg."""
+    data = work.loc[work["avg"] > 0, ["этап", "avg", "доля %"]].copy()
+    data["метка"] = data["доля %"].map(lambda value: f"{value:.0f}%")
+    data["легенда"] = [
+        f"{name}  {share:.0f}%" for name, share in zip(data["этап"], data["доля %"], strict=True)
+    ]
+    base = alt.Chart(data).encode(
+        theta=alt.Theta("avg:Q", stack=True),
+        color=alt.Color(
+            "легенда:N",
+            legend=alt.Legend(title=None, orient="bottom", columns=2, labelLimit=360),
+            sort=list(data["легенда"]),
+        ),
+        tooltip=[
+            alt.Tooltip("этап:N", title="Этап"),
+            alt.Tooltip("avg:Q", title="avg, мс", format=".1f"),
+            alt.Tooltip("доля %:Q", title="Доля, %", format=".1f"),
+        ],
+    )
+    pie = base.mark_arc(outerRadius=130)
+    labels = (
+        alt.Chart(data.loc[data["доля %"] >= 5])
+        .mark_text(radius=152, size=14)
+        .encode(
+            theta=alt.Theta("avg:Q", stack=True),
+            text="метка:N",
+        )
+    )
+    return (pie + labels).properties(height=400)
+
+
 def _shown(value: float) -> str:
     text = f"{value:.1f}"
     return text[:-2] if text.endswith(".0") else text
@@ -154,7 +238,7 @@ def _highlight_top(frame: pd.DataFrame):
     )
 
 
-def _logs() -> None:
+def _logs(backend: Backend) -> None:
     service, level, limit = st.columns(3)
     with service:
         st.selectbox("Сервис", ["все", "server", "detector"], key="log_service")
@@ -164,21 +248,20 @@ def _logs() -> None:
         st.selectbox("Последние", _LOG_LIMITS, index=3, key="log_limit")
     st.checkbox("Обновлять", value=True, key="log_auto")
     if st.session_state.get("log_auto", True):
-        _logs_live()
+        _logs_live(backend)
     else:
-        _logs_table()
+        _logs_table(backend)
 
 
 @st.fragment(run_every=2.0)
-def _logs_live() -> None:
-    _logs_table()
+def _logs_live(backend: Backend) -> None:
+    _logs_table(backend)
 
 
-def _logs_table() -> None:
+def _logs_table(backend: Backend) -> None:
     picked_service = st.session_state.get("log_service", "все")
     picked_level = st.session_state.get("log_level", "все")
-    rows = read_logs(
-        DATA_DIR / "logs",
+    rows = backend.logs(
         "" if picked_service == "все" else picked_service,
         "" if picked_level == "все" else picked_level,
         st.session_state.get("log_limit", 300),

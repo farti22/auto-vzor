@@ -1,52 +1,66 @@
 @startuml deployment
 title Развёртывание
 
-node "Оператор" as operator <<device>>
-node "Клиент API" as api <<device>>
-node "Водитель" as driver <<device>>
-node "Источник видео" as source <<device>>
+node "Компьютер оператора" as operator <<device>>
+node "Система клиента" as apiDev <<device>>
+node "Устройство пользователя" as source <<device>>
 
 node "Хост" as host <<device>> {
-  artifact "data" as data
-  artifact "models" as models
-  artifact "pgdata" as pgdata
+  artifact "docker-compose.yml" as compose <<deployment spec>>
 
-  node "Docker Compose" as compose <<executionEnvironment>> {
-    node "ui :8501" as ui
-    node "server :8003" as server
-    node "detector :8001" as detector
-    node "analyzer :8002" as analyzer
-    node "mediamtx :8554/:8888/:8889/:8189" as mtx
-    node "postgres :5432" as db <<database>>
+  node "Docker" as docker <<executionEnvironment>> {
+    node "UI :8501" as ui <<executionEnvironment>> {
+      component "UI\nPython, Streamlit" as admin
+    }
+    node "Сервер :8003" as server <<executionEnvironment>> {
+      component "API сервера\nPython, FastAPI" as api
+      component "Обработка кадров\nPython, Pillow" as frames
+      component "Публикация в MediaMTX\nFFmpeg" as publish
+      component "Доступ к БД\nPython, psycopg" as store
+    }
+    node "Детектор :8001" as detector <<executionEnvironment>> {
+      component "API детектора\nPython, FastAPI" as detApi
+      component "Захват видео\nOpenCV" as capture
+      component "Детекция\nYOLO, PyTorch" as detect
+      component "Трекер\nBoT-SORT" as track
+      component "Сегментация полос\nTwinLiteNet+" as lane
+    }
+    node "Анализатор :8002" as analyzer <<executionEnvironment>> {
+      component "API анализатора\nPython, FastAPI" as anApi
+      component "Формирование предупреждений\nPython" as analyze
+    }
+    node "Медиа-сервер\n:8554/:8889/:8189" as mtxNode <<executionEnvironment>> {
+      artifact "mediamtx.yml" as mtxCfg
+      component "MediaMTX 1.21" as mtx
+    }
+    node "База данных :5432" as db <<executionEnvironment>> {
+      component "PostgreSQL 18" as pg
+    }
   }
 }
 
 operator -- ui : HTTP
-operator -- mtx : WebRTC
-api -- server : HTTP
-api -- mtx : RTSP
-driver -- mtx : WebRTC
-source -- mtx : RTSP
-detector -- mtx : RTSP
-detector -- source : RTSP
+operator -- mtxNode : WebRTC
+apiDev -- server : HTTP
+apiDev -- source
+source -- mtxNode : WebRTC / RTSP
 
-ui -- server : HTTP
-server -- detector : HTTP
-server -- analyzer : HTTP
-server -- db : SQL
-detector -- db : SQL
-analyzer -- db : SQL
-server -- mtx : RTSP
-
-ui ..> data
-server ..> data
-detector ..> data
-mtx ..> data
-detector ..> models
-db ..> pgdata
-
-note right of source
-  Камера может отдать RTSP детектору напрямую.
-  Телефон публикует поток в MediaMTX.
-end note
+admin ..> api : HTTP
+api ..> store
+api ..> frames
+api ..> detApi : HTTP
+frames ..> anApi : HTTP
+frames ..> publish
+frames ..> store
+publish ..> mtx : RTSP
+store ..> pg : TCP
+detApi ..> capture
+capture ..> detect
+detect ..> track
+capture ..> lane
+detect ..> api : HTTP
+capture ..> mtx : RTSP
+anApi ..> analyze
+compose ..> docker
+mtx ..> mtxCfg : use
 @enduml

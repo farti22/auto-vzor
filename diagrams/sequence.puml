@@ -15,7 +15,7 @@ Server -> MTX: чёрная заглушка {id}_out (файл)
 Server -> Det: POST /sessions (RTSP сразу, файл после константы задержки)
 Det -> Det: проверка модели/видео, загрузка YOLO (прогрев)
 Det --> Server: 200, старт worker-а
-Server --> Client: Session (session_id, output_hls, output_webrtc)
+Server --> Client: Session (session_id, output_webrtc)
 
 == Обработка кадра (цикл) ==
 Det -> Det: читатель: свежий кадр\n(дроп накопленного, темп источника)
