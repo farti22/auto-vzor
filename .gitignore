@@ -8,3 +8,5 @@ data/videos/*
 !data/videos/.gitkeep
 models/*
 !models/.gitkeep
+
+research/dataset/*

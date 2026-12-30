@@ -31,35 +31,21 @@ def warmup(name: str) -> None:
     _warmed.add(name)
 
 
-_ANIMALS = frozenset(
-    {
-        "bird",
-        "cat",
-        "dog",
-        "horse",
-        "sheep",
-        "cow",
-        "elephant",
-        "bear",
-        "zebra",
-        "giraffe",
-    }
+# Группы классов ROD совпадают с исследованием.
+_IGNORED = frozenset({"road", "pedestrian crosswalk", "manhole", "building"})
+_VEHICLES = frozenset(
+    {"car", "truck", "bus", "train", "motorcycle", "motorbike", "bike", "bicycle"}
 )
 
 
 def map_class(name: str) -> ObjectClass | None:
-    """None, если объект не с дороги: в кадр и в анализ не попадает."""
+    """None, если объект относится к фону дороги: в кадр и в анализ не попадает."""
     label = name.lower().replace("_", " ")
-    if (
-        "traffic light" in label
-        or "sign" in label
-        or label == "parking meter"
-        or set(label.split()) & _ANIMALS
-    ):
+    if label in _IGNORED or "traffic light" in label or "sign" in label:
         return None
     if "person" in label or label == "pedestrian":
         return "person"
-    if any(word in label for word in ("car", "truck", "bus", "motor", "bike", "bicycle")):
+    if label in _VEHICLES:
         return "vehicle"
     return "obstacle"
 
