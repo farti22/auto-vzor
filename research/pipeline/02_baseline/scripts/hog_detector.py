@@ -13,9 +13,11 @@ from rod import CLASSES, FRAME_SIZE, GROUP_OF, GROUPS, SEED, boxes_of, load_imag
 cv2.setNumThreads(1)
 
 CELL = 8
-SHAPES = ((8, 8), (6, 10), (10, 6))  # окна (ширина, высота) в ячейках HOG
+SHAPES = ((8, 8), (6, 10), (10, 6), (4, 12), (12, 4))  # окна (ширина, высота) в ячейках HOG
+MAX_SHAPES = 3
+EXTRA_SHAPE_SHARE = 0.15
 COLOR_WEIGHT = 0.5
-PRIOR_WEIGHT = 0.2
+PRIOR_WEIGHT = {"person": 0.1, "vehicle": 0.2, "obstacle": 0.2, "scenery": 0.2}
 PRIOR_COMPONENTS = 3
 SVM_C = 0.01
 PAD = 16
@@ -150,17 +152,33 @@ def fit_svm(data):
     return clf.coef_[0].astype(np.float32), np.float32(clf.intercept_[0])
 
 
+def choose_shapes(boxes):
+    """Основная форма окна и дополнительные, если они покрывают заметную часть остальных объектов."""
+    fits = {s: np.array([usable(b, s) for b in boxes]) for s in SHAPES}
+    chosen, covered = [], np.zeros(len(boxes), bool)
+    while len(chosen) < MAX_SHAPES:
+        best = max(SHAPES, key=lambda s: (fits[s] & ~covered).sum())
+        if chosen and (fits[best] & ~covered).mean() < EXTRA_SHAPE_SHARE:
+            break
+        chosen.append(best)
+        covered |= fits[best]
+    return chosen
+
+
 class HogDetector:
+    """Шаблон задаётся парой (класс ROD, форма окна)."""
+
     def __init__(self, shapes, priors, weights=None, score_thr=None):
         self.shapes, self.priors, self.score_thr = shapes, priors, score_thr
-        self.members = {shape: [c for c in CLASSES if shapes[c] == shape] for shape in SHAPES}
+        self.keys = [(c, s) for c in CLASSES for s in shapes[c]]
+        self.members = {s: [k for k in self.keys if k[1] == s] for s in SHAPES if any(k[1] == s for k in self.keys)}
         # Сетка окон и поправка одинаковы для всех кадров, поэтому считаются один раз.
         self.layout = {}
         for side in SIDES:
-            for shape, names in self.members.items():
-                if names and (side + 2 * PAD) // CELL >= max(shape):
+            for shape, keys in self.members.items():
+                if (side + 2 * PAD) // CELL >= max(shape):
                     boxes = level_boxes(side, shape)
-                    self.layout[side, shape] = boxes, np.array([self.prior(boxes, c) for c in names])
+                    self.layout[side, shape] = boxes, np.array([self.prior(boxes, c) for c, _ in keys])
         if weights:
             self.set_weights(weights)
 
@@ -169,21 +187,19 @@ class HogDetector:
 
     def prior(self, boxes, cls):
         gmm, offset = self.priors[cls]
-        return PRIOR_WEIGHT * (gmm.score_samples(geometry(boxes)) - offset)
+        return PRIOR_WEIGHT[GROUP_OF[cls]] * (gmm.score_samples(geometry(boxes)) - offset)
 
     def set_weights(self, weights):
         self.weights, self.packed = weights, {}
-        for (w, h), names in self.members.items():
-            if not names:
-                continue
-            coef = np.array([weights[c][0] for c in names])
+        for (w, h), keys in self.members.items():
+            coef = np.array([weights[k][0] for k in keys])
             n_hog = (w - 1) * (h - 1) * 36
             self.packed[w, h] = (coef[:, :n_hog].reshape(-1, h - 1, w - 1, 36), coef[:, n_hog:].reshape(-1, h, w, 3),
-                                 np.array([weights[c][1] for c in names]))
+                                 np.array([weights[k][1] for k in keys]))
 
     def detect(self, image, use_prior=True, limit=10):
-        """Лучшие окна каждого исходного класса."""
-        found = {cls: [] for cls in CLASSES}
+        """Лучшие окна каждого шаблона."""
+        found = {k: [] for k in self.keys}
         for side, hog, color in pyramid(image):
             for shape, (k_hog, k_color, bias) in self.packed.items():
                 if (side, shape) not in self.layout:
@@ -192,25 +208,30 @@ class HogDetector:
                 response = (convolve(hog, k_hog) + convolve(color, k_color)).reshape(len(bias), -1) + bias[:, None]
                 if use_prior:
                     response = response + bonus
-                for cls, scores in zip(self.members[shape], response):
+                for key, scores in zip(self.members[shape], response):
                     top = np.argsort(-scores)[:50]
-                    found[cls].append((boxes[top], scores[top]))
-        return {cls: merge(parts, limit) for cls, parts in found.items()}
+                    found[key].append((boxes[top], scores[top]))
+        return {k: merge(parts, limit) for k, parts in found.items()}
 
     def predict(self, path):
-        """Кадр с разметкой и предсказаниями по трём рабочим классам."""
+        """Кадр с разметкой и предсказаниями по группам."""
         found = self.detect(load_image(path))
-        preds = {g: merge([found[c] for c in CLASSES if GROUP_OF[c] == g], MAX_DET) for g in GROUPS}
+        preds = {g: merge([found[k] for k in self.keys if GROUP_OF[k[0]] == g], MAX_DET) for g in GROUPS}
         return {"path": path, "targets": [(GROUP_OF[c], box) for c, box in load_labels(path)], "preds": preds}
 
     def collect(self, path):
         image, targets = load_image(path), load_labels(path)
         rng = np.random.default_rng(zlib.crc32(path.name.encode()))
         taken = boxes_of(targets, lambda cls: True)
-        pos = [(cls, window_features(image, fit_window(box, self.shapes[cls]), self.shapes[cls]))
-               for cls, box in targets if usable(box, self.shapes[cls])]
+        pos = []
+        for cls, box in targets:
+            # Объект идёт в тот шаблон своего класса, чья форма подходит лучше.
+            options = [(iou(fit_window(box, s), [box])[0], s) for s in self.shapes[cls] if usable(box, s)]
+            if options:
+                shape = max(options)[1]
+                pos.append(((cls, shape), window_features(image, fit_window(box, shape), shape)))
         neg = []
-        for shape in SHAPES:
+        for shape in self.members:
             for _ in range(NEG_PER_IMAGE):
                 window = random_window(shape, rng)
                 covered = {targets[i][0] for i in np.where(iou(window, taken) >= 0.3)[0]}
@@ -220,10 +241,10 @@ class HogDetector:
     def mine(self, path):
         image, targets = load_image(path), load_labels(path)
         out = {}
-        for cls, (boxes, scores) in self.detect(image, use_prior=False, limit=4).items():
+        for (cls, shape), (boxes, scores) in self.detect(image, use_prior=False, limit=4).items():
             gts = boxes_of(targets, lambda c: c == cls)
             hard = [b for b, s in zip(boxes, scores) if s > -1 and iou(b, gts).max(initial=0) < 0.3]
-            out[cls] = [window_features(image, b, self.shapes[cls]) for b in hard[:HNM_PER_IMAGE]]
+            out[cls, shape] = [window_features(image, b, shape) for b in hard[:HNM_PER_IMAGE]]
         return out
 
     @classmethod
@@ -232,37 +253,35 @@ class HogDetector:
         for path in paths:
             for c, box in load_labels(path):
                 boxes[c].append(box)
-        # Для каждого класса берётся форма окна, подходящая большинству его объектов.
-        shapes = {c: max(SHAPES, key=lambda s: sum(usable(b, s) for b in bs)) for c, bs in boxes.items()}
-        model = cls(shapes, {c: fit_prior(bs) for c, bs in boxes.items()})
+        model = cls({c: choose_shapes(bs) for c, bs in boxes.items()}, {c: fit_prior(bs) for c, bs in boxes.items()})
 
-        pos = {c: [] for c in CLASSES}
-        neg = {shape: [] for shape in SHAPES}
+        pos = {k: [] for k in model.keys}
+        neg = {shape: [] for shape in model.members}
         for frame_pos, frame_neg in parallel(model.collect, paths):
-            for c, f in frame_pos:
-                pos[c].append(f)
+            for k, f in frame_pos:
+                pos[k].append(f)
             for shape, covered, f in frame_neg:
                 neg[shape].append((covered, f))
 
         rng = np.random.default_rng(SEED)
         data = {}
-        for c in CLASSES:
+        for c, shape in model.keys:
             # Фон: случайные окна и объекты других классов той же формы.
-            pool = [f for covered, f in neg[shapes[c]] if c not in covered]
-            pool += [f for other in model.members[shapes[c]] if other != c for f in pos[other]]
+            pool = [f for covered, f in neg[shape] if c not in covered]
+            pool += [f for other in model.members[shape] if other[0] != c for f in pos[other]]
             picked = rng.choice(len(pool), min(MAX_NEG, len(pool)), replace=False)
-            data[c] = [np.array(pos[c]), np.array([pool[i] for i in picked])]
-        model.set_weights(dict(zip(CLASSES, parallel(fit_svm, data.values()))))
+            data[c, shape] = [np.array(pos[c, shape]), np.array([pool[i] for i in picked])]
+        model.set_weights(dict(zip(data, parallel(fit_svm, data.values()))))
 
         # Hard negative mining: ложные срабатывания на train добавляются в фон.
         for r in range(HNM_ROUNDS):
             mined = parallel(model.mine, paths[r * HNM_IMAGES:(r + 1) * HNM_IMAGES])
             added = 0
-            for c in CLASSES:
-                extra = [f for frame in mined for f in frame[c]]
+            for k in model.keys:
+                extra = [f for frame in mined for f in frame[k]]
                 if extra:
-                    data[c][1] = np.vstack([data[c][1], extra])
+                    data[k][1] = np.vstack([data[k][1], extra])
                     added += len(extra)
-            model.set_weights(dict(zip(CLASSES, parallel(fit_svm, data.values()))))
+            model.set_weights(dict(zip(data, parallel(fit_svm, data.values()))))
             print(f"раунд hard negative mining {r + 1}: добавлено {added} окон фона")
         return model

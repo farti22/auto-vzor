@@ -17,7 +17,7 @@ from rod import FRAME_SIZE, GROUP_OF, GROUPS, MODELS, boxes_of, load_image, load
 YOLO_CONF = 0.001
 YOLO_NMS = 0.6
 YOLO_MAX_DET = 100
-COLORS = {"person": (40, 180, 40), "vehicle": (40, 40, 220), "obstacle": (0, 165, 255)}
+COLORS = {"person": (40, 180, 40), "vehicle": (40, 40, 220), "obstacle": (0, 165, 255), "scenery": (220, 120, 40)}
 
 
 def cached(path, fn):
@@ -69,7 +69,8 @@ def analyze(frames, thr):
     """
     labels = [*GROUPS, "фон"]
     idx = {g: i for i, g in enumerate(labels)}
-    matrix = np.zeros((4, 4), int)
+    bg = idx["фон"]
+    matrix = np.zeros((bg + 1, bg + 1), int)
     kinds, sizes = Counter(), []
     for frame in frames:
         targets = frame["targets"]
@@ -97,12 +98,12 @@ def analyze(frames, thr):
                 matrix[idx[gt_cls[j]], idx[g]] += 1
                 kinds["неверный класс"] += 1
                 continue
-            matrix[3, idx[g]] += 1
+            matrix[bg, idx[g]] += 1
             same = ov[gt_cls == g].max(initial=0)
             kinds["дубль" if same >= MATCH_IOU else "неточная рамка" if same >= 0.1 else "срабатывание на фоне"] += 1
         for (g, box), missed in zip(targets, free):
             if missed:
-                matrix[idx[g], 3] += 1
+                matrix[idx[g], bg] += 1
                 kinds["пропуск"] += 1
     sizes = pd.DataFrame(sizes, columns=["group", "area", "found"])
     sizes["size"] = pd.cut(sizes["area"], [0, 0.02, 0.25, 1.01], right=False,

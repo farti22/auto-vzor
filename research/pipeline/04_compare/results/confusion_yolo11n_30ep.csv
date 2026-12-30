@@ -1,5 +1,6 @@
-,person,vehicle,obstacle,фон
-person,273,0,0,47
-vehicle,0,354,1,76
-obstacle,1,0,1313,173
-фон,60,26,188,0
+,person,vehicle,obstacle,scenery,фон
+person,273,0,0,0,47
+vehicle,0,354,0,2,75
+obstacle,1,0,868,4,122
+scenery,0,0,4,526,96
+фон,60,26,96,38,0

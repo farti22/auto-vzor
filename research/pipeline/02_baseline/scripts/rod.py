@@ -1,4 +1,4 @@
-"""Чтение ROD-Dataset и сведение 25 классов к трём рабочим."""
+"""Чтение ROD-Dataset и сведение 25 классов к четырём группам."""
 import random
 from pathlib import Path
 
@@ -12,16 +12,12 @@ MODELS = RESEARCH / "models"
 
 SEED = 42
 FRAME_SIZE = 640
-GROUPS = ("person", "vehicle", "obstacle")
+GROUPS = ("person", "vehicle", "obstacle", "scenery")
+# scenery: элементы сцены, о которых не нужно предупреждать. Остальные классы, включая Dog, препятствия.
 ROD_TO_WORK = {
     "Person": "person",
-    "Bike": "vehicle",
-    "Car": "vehicle",
-    "Motorcycle": "vehicle",
-    "Truck": "vehicle",
-    "Bus": "vehicle",
-    "Traffic sign": None,
-    "Dog": None,
+    **dict.fromkeys(("Bike", "Car", "Motorcycle", "Truck", "Bus"), "vehicle"),
+    **dict.fromkeys(("Road", "Pedestrian crosswalk", "Manhole", "Building", "Traffic sign"), "scenery"),
 }
 NAMES = yaml.safe_load((DATA / "data.yaml").read_text())["names"]
 GROUP_OF = {name: ROD_TO_WORK.get(name, "obstacle") for name in NAMES}
