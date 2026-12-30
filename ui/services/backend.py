@@ -2,15 +2,34 @@
 
 import requests
 
-from core.config import SERVER_URL
+from core.config import DEMO_API_KEY, SERVER_URL
 
 
 class Backend:
+    def _client_headers(self) -> dict[str, str]:
+        return {"X-Api-Key": DEMO_API_KEY}
+
     def models(self) -> list[str]:
         try:
             return requests.get(f"{SERVER_URL}/models", timeout=5).json()
         except requests.RequestException:
             return []
+
+    def upload_video(self, uploaded) -> str | None:
+        try:
+            response = requests.post(
+                f"{SERVER_URL}/videos",
+                files={"file": (uploaded.name, uploaded.getvalue(), uploaded.type)},
+                timeout=120,
+            )
+        except requests.RequestException:
+            return "Server не ответил"
+        if response.ok:
+            return None
+        try:
+            return str(response.json().get("detail", response.text))
+        except ValueError:
+            return response.text
 
     def register(
         self,
@@ -21,7 +40,7 @@ class Backend:
         car_id: str = "",
     ) -> dict | str:
         response = requests.post(
-            f"{SERVER_URL}/streams",
+            f"{SERVER_URL}/admin/streams",
             json={
                 "source": source,
                 "video": video,
@@ -40,7 +59,11 @@ class Backend:
 
     def stop(self, session_id: str) -> str | None:
         try:
-            response = requests.delete(f"{SERVER_URL}/streams/{session_id}", timeout=10)
+            response = requests.delete(
+                f"{SERVER_URL}/streams/{session_id}",
+                headers=self._client_headers(),
+                timeout=10,
+            )
         except requests.RequestException:
             return "Server не ответил"
         if response.ok:
@@ -54,19 +77,48 @@ class Backend:
         return requests.get(
             f"{SERVER_URL}/sessions",
             params={"active": active},
+            headers=self._client_headers(),
             timeout=5,
         ).json()
-
-    def session(self, session_id: str) -> dict | None:
-        response = requests.get(f"{SERVER_URL}/sessions/{session_id}", timeout=5)
-        return response.json() if response.ok else None
 
     def events(self, session_id: str, since: float = 0) -> list[dict]:
         return requests.get(
             f"{SERVER_URL}/events",
             params={"session_id": session_id, "since": since},
+            headers=self._client_headers(),
             timeout=5,
         ).json()
+
+    def admin_sessions(self, active: bool = True) -> list[dict]:
+        return requests.get(
+            f"{SERVER_URL}/admin/sessions",
+            params={"active": active},
+            timeout=5,
+        ).json()
+
+    def admin_archive(self) -> list[dict]:
+        return requests.get(f"{SERVER_URL}/admin/archive", timeout=5).json()
+
+    def admin_session(self, session_id: str) -> dict | None:
+        response = requests.get(f"{SERVER_URL}/admin/sessions/{session_id}", timeout=5)
+        return response.json() if response.ok else None
+
+    def admin_events(self, session_id: str, since: float = 0) -> list[dict]:
+        return requests.get(
+            f"{SERVER_URL}/admin/events",
+            params={"session_id": session_id, "since": since},
+            timeout=5,
+        ).json()
+
+    def admin_cars(self, client_id: str) -> list[dict]:
+        try:
+            return requests.get(
+                f"{SERVER_URL}/admin/cars",
+                params={"client_id": client_id},
+                timeout=5,
+            ).json()
+        except requests.RequestException:
+            return []
 
     def overview(self) -> dict | None:
         try:
@@ -83,7 +135,17 @@ class Backend:
                 timeout=5,
             ).json()
         except requests.RequestException:
-            return {"edges": [], "stages": []}
+            return {"edges": [], "stages": [], "resources": [], "resource_series": []}
+
+    def logs(self, service: str = "", level: str = "", limit: int = 300) -> list[dict]:
+        try:
+            return requests.get(
+                f"{SERVER_URL}/logs",
+                params={"service": service, "level": level, "limit": limit},
+                timeout=5,
+            ).json()
+        except requests.RequestException:
+            return []
 
     def settings(self) -> list[dict]:
         return requests.get(f"{SERVER_URL}/settings", timeout=5).json()
@@ -140,22 +202,15 @@ class Backend:
         except ValueError:
             return response.text
 
-    def set_client_enabled(self, client_id: str, enabled: bool) -> str | None:
-        action = "enable" if enabled else "disable"
-        try:
-            response = requests.post(f"{SERVER_URL}/clients/{client_id}/{action}", timeout=10)
-        except requests.RequestException:
-            return "Server не ответил"
-        if response.ok:
-            return None
-        try:
-            return str(response.json().get("detail", response.text))
-        except ValueError:
-            return response.text
+    def delete_client(self, client_id: str) -> str | None:
+        return self._delete(f"{SERVER_URL}/clients/{client_id}")
 
-    def revoke_key(self, key_id: str) -> str | None:
+    def delete_key(self, key_id: str) -> str | None:
+        return self._delete(f"{SERVER_URL}/keys/{key_id}")
+
+    def _delete(self, url: str) -> str | None:
         try:
-            response = requests.post(f"{SERVER_URL}/keys/{key_id}/revoke", timeout=5)
+            response = requests.delete(url, timeout=10)
         except requests.RequestException:
             return "Server не ответил"
         if response.ok:

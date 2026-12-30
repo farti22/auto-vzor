@@ -31,44 +31,33 @@ def warmup(name: str) -> None:
     _warmed.add(name)
 
 
-_ANIMALS = frozenset(
-    {
-        "bird",
-        "cat",
-        "dog",
-        "horse",
-        "sheep",
-        "cow",
-        "elephant",
-        "bear",
-        "zebra",
-        "giraffe",
-    }
+# Группы классов ROD совпадают с исследованием.
+_IGNORED = frozenset({"road", "pedestrian crosswalk", "manhole", "building"})
+_VEHICLES = frozenset(
+    {"car", "truck", "bus", "train", "motorcycle", "motorbike", "bike", "bicycle"}
 )
 
 
 def map_class(name: str) -> ObjectClass | None:
-    """None, если объект не с дороги: в кадр и в анализ не попадает."""
+    """None, если объект относится к фону дороги: в кадр и в анализ не попадает."""
     label = name.lower().replace("_", " ")
-    if (
-        "traffic light" in label
-        or "sign" in label
-        or label == "parking meter"
-        or set(label.split()) & _ANIMALS
-    ):
+    if label in _IGNORED or "traffic light" in label or "sign" in label:
         return None
     if "person" in label or label == "pedestrian":
         return "person"
-    if any(word in label for word in ("car", "truck", "bus", "motor", "bike", "bicycle")):
+    if label in _VEHICLES:
         return "vehicle"
     return "obstacle"
+
+
+_SPEED = ("preprocess", "inference", "postprocess")
 
 
 def predict(
     name: str,
     frame,
     conf: float | None = None,
-) -> list[tuple[str, float, tuple[float, float, float, float]]]:
+) -> tuple[list[tuple[str, float, tuple[float, float, float, float]]], dict[str, float]]:
     result = load(name).predict(
         frame,
         verbose=False,
@@ -77,13 +66,14 @@ def predict(
         conf=cfg.get("detector.yolo_conf") if conf is None else conf,
     )[0]
     found: list[tuple[str, float, tuple[float, float, float, float]]] = []
-    if result.boxes is None:
-        return found
-    names = result.names
-    for box in result.boxes:
-        mapped = map_class(str(names[int(box.cls[0])]))
-        if mapped is None:
-            continue
-        x1, y1, x2, y2 = (float(v) for v in box.xyxy[0])
-        found.append((mapped, float(box.conf[0]), (x1, y1, x2, y2)))
-    return found
+    if result.boxes is not None:
+        names = result.names
+        for box in result.boxes:
+            mapped = map_class(str(names[int(box.cls[0])]))
+            if mapped is None:
+                continue
+            x1, y1, x2, y2 = (float(v) for v in box.xyxy[0])
+            found.append((mapped, float(box.conf[0]), (x1, y1, x2, y2)))
+    raw = result.speed or {}
+    speed = {key: float(raw[key]) for key in _SPEED if raw.get(key) is not None}
+    return found, speed

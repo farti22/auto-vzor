@@ -9,7 +9,7 @@ participant analyzer
 participant MediaMTX
 
 client -> server : POST /streams
-server --> client : session_id, output_webrtc, output_hls
+server --> client : session_id, output_webrtc
 server -> Postgres : session
 note over server, detector : Файл: чёрная заглушка и отложенный старт\nRTSP: запуск detector сразу
 server -> detector : POST /sessions
@@ -24,7 +24,7 @@ loop кадры
 end
 
 client -> MediaMTX : WebRTC / RTSP {id}_out
-client -> server : GET /events?session_id=
+client -> server : GET /events?session_id=&car_id=
 
 detector -> server : POST /sessions/{id}/done
 server -> MediaMTX : stop {id}_out

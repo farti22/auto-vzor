@@ -3,15 +3,15 @@
 import time
 
 from contracts.schemas import DetectionResult, StartSession
-from core.errors import ModelLoadError, ModelNotFound, VideoNotFound
+from core.errors import ModelLoadError, ModelNotFound, StreamMissing
 from services import catalog, state, worker, yolo
 
 
 def start(session: StartSession) -> DetectionResult:
     if not catalog.model_path(session.model).is_file():
         raise ModelNotFound
-    if session.source == "file" and not catalog.video_path(session.video).is_file():
-        raise VideoNotFound
+    if not session.rtsp_url:
+        raise StreamMissing
 
     result = DetectionResult(
         session_id=session.session_id,

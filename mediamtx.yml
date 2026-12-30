@@ -1,7 +1,8 @@
-# Принимает публикацию и отдаёт RTSP / HLS. Путь = session_id.
+# Принимает публикацию и отдаёт RTSP / WebRTC. Путь = session_id.
 
 logLevel: warn
 api: yes
+apiAddress: :9997
 authInternalUsers:
   - user: any
     permissions:
@@ -11,13 +12,7 @@ authInternalUsers:
       - action: playback
 rtsp: yes
 rtspAddress: :8554
-hls: yes
-hlsAddress: :8888
-hlsVariant: mpegts
-# HLS собираем сразу после RTSP, т.к. виснет поток.
-hlsAlwaysRemux: yes
-hlsSegmentDuration: 500ms
-hlsSegmentCount: 24
+hls: no
 webrtc: yes
 webrtcAddress: :8889
 webrtcIPsFromInterfaces: no
@@ -25,6 +20,8 @@ webrtcAdditionalHosts: [127.0.0.1]
 webrtcLocalUDPAddress: :8189
 
 paths:
+  "~^.+_in$":
+    record: no
   all_others:
     record: yes
     recordFormat: fmp4

@@ -1,8 +1,8 @@
-# Список моделей и видео с диска.
+# Список моделей с диска.
 
 from pathlib import Path
 
-from core.config import MODEL_SUFFIXES, MODELS_DIR, VIDEOS_DIR
+from core.config import MODEL_SUFFIXES, MODELS_DIR
 
 
 def list_files(directory: Path, suffixes: set[str]) -> list[str]:
@@ -18,7 +18,3 @@ def list_models() -> list[str]:
 def model_path(name: str) -> Path:
     # Только имя файла, чтобы путь не ушёл из папки models.
     return MODELS_DIR / Path(name).name
-
-
-def video_path(name: str) -> Path:
-    return VIDEOS_DIR / Path(name).name

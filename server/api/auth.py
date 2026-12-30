@@ -10,16 +10,16 @@ from services import clients
 api_key_header = APIKeyHeader(
     name="X-Api-Key",
     auto_error=False,
-    description="Ключ клиента (ak_…). Выпускается в админке.",
+    description="Ключ клиента (key_…). Для демо задаётся DEMO_API_KEY, остальные выпускаются в админке.",
 )
 
 
-def optional_client(
+def require_client(
     raw: Annotated[str | None, Security(api_key_header)] = None,
-) -> dict | None:
-    """Если заголовка нет: UI/демо. Если есть, но ключ битый: 401."""
+) -> dict:
+    """Ключ обязателен. Нет заголовка или ключ не принят: 401."""
     if not raw:
-        return None
+        raise HTTPException(401, "Нужен API-ключ")
     found = clients.resolve(raw)
     if found is None:
         raise HTTPException(401, "Неверный или отозванный API-ключ")

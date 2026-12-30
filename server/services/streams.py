@@ -7,7 +7,7 @@ import time
 import requests
 
 from contracts.schemas import RegisterStream, Session
-from services import detector_client, frames, outstream, store
+from services import detector_client, files, frames, ingest, outstream, store
 
 log = logging.getLogger("streams")
 
@@ -22,6 +22,8 @@ _armed: dict[str, float] = {}
 def register(stream: RegisterStream, client_id: str = "", choose_model: bool = False) -> Session:
     if stream.source == "file" and not stream.video:
         raise RuntimeError("Нужно видео")
+    if stream.source == "file" and files.video_file(stream.video) is None:
+        raise RuntimeError("Видео не найдено")
     if stream.source == "stream" and not stream.rtsp_url:
         raise RuntimeError("Нужен RTSP URL")
 
@@ -72,6 +74,7 @@ def stop_session(session_id: str, *, delete: bool = False) -> bool:
 
 
 def _stop_worker(session_id: str) -> None:
+    ingest.stop(session_id)
     try:
         detector_client.stop(session_id)
     except requests.RequestException:
@@ -92,7 +95,15 @@ def _alive(session: Session) -> bool:
 
 def _launch(session: Session, stream: RegisterStream, model: str) -> bool:
     """Запустить детектор. False: сессию уже остановили."""
-    detector_client.start(session.session_id, stream, model)
+    try:
+        if stream.source == "file":
+            ingest.start(session.session_id, stream.video)
+        else:
+            ingest.pull(session.session_id, stream.rtsp_url)
+        detector_client.start(session.session_id, stream, model)
+    except Exception:
+        ingest.stop(session.session_id)
+        raise
     current = store.get_session(session.session_id)
     if current is not None and not current.finished_at:
         _armed[session.session_id] = time.time()
@@ -172,6 +183,7 @@ def _reconcile_loop() -> None:
                     continue
                 log.info("оживляем сессию %s", session_id[:8])
                 try:
+                    ingest.pull(session_id, session.rtsp_url)
                     detector_client.start(session_id, stream, session.model)
                 except requests.HTTPError as exc:
                     # 4xx (модель/видео пропали) само не починится

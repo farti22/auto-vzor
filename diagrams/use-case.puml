@@ -1,0 +1,75 @@
+@startuml use-case
+title АвтоВзор: варианты использования
+
+left to right direction
+skinparam shadowing false
+skinparam packageStyle rectangle
+
+actor "Оператор" as operator
+actor "Клиент API" as client
+actor "Водитель" as driver
+actor "Источник видео" as video_source
+
+rectangle "АвтоВзор" {
+  usecase "Открыть сессию" as UC_open
+  usecase "Закрыть сессию" as UC_close
+  usecase "Получить события сессии" as UC_events
+  usecase "Получить разбор кадра" as UC_frame
+  usecase "Просмотреть список сессий" as UC_list_sessions
+  usecase "Получить время обработки машин" as UC_cars
+  usecase "Смотреть выходной поток" as UC_out
+  usecase "Получить уведомление о событии" as UC_alert
+  usecase "Передать видеопоток" as UC_stream
+
+  usecase "Просмотреть активные потоки" as UC_live
+  usecase "Просмотреть архив" as UC_archive
+  usecase "Применить фильтрацию" as UC_filter
+  usecase "Отфильтровать по клиенту" as UC_by_client
+  usecase "Отфильтровать по машине" as UC_by_car
+  usecase "Изменить настройки" as UC_settings
+  usecase "Просмотреть метрики и логи" as UC_obs
+  usecase "Создать клиента" as UC_create
+  usecase "Просмотреть клиентов и ключи" as UC_list
+  usecase "Удалить клиента" as UC_drop
+  usecase "Выпустить API-ключ" as UC_issue
+  usecase "Удалить API-ключ" as UC_drop_key
+}
+
+client --> UC_open
+client --> UC_close
+client --> UC_events
+client --> UC_frame
+client --> UC_list_sessions
+client --> UC_cars
+client --> UC_out
+operator --> UC_live
+operator --> UC_archive
+operator --> UC_settings
+operator --> UC_obs
+operator --> UC_create
+operator --> UC_list
+operator --> UC_drop
+operator --> UC_issue
+operator --> UC_drop_key
+driver --> UC_out
+video_source --> UC_stream
+
+UC_open ..> UC_stream : <<include>>
+
+UC_alert ..> UC_out : <<extend>>\n{есть событие}
+UC_out ..> UC_live : <<extend>>\n{открыт поток}
+UC_by_client --|> UC_filter
+UC_by_car --|> UC_filter
+
+UC_filter ..> UC_live : <<extend>>\n{задана фильтрация}
+UC_filter ..> UC_archive : <<extend>>\n{задана фильтрация}
+UC_by_car ..> UC_list_sessions : <<extend>>\n{задана фильтрация}
+UC_by_car ..> UC_events : <<extend>>\n{задана фильтрация}
+UC_by_car ..> UC_cars : <<extend>>\n{задана фильтрация}
+
+note right of video_source
+  Например: видеорегистратор, камера
+  автомобиля, видеопоток с телефона.
+end note
+
+@enduml

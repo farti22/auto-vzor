@@ -1,13 +1,13 @@
 # Демо: слева запуск сессии, справа плеер и события.
 
+from pathlib import Path
+
 import pandas as pd
 import streamlit as st
 
-from core.config import VIDEO_SUFFIXES, VIDEOS_DIR
 from services.backend import Backend
 from utils.clock import format_ts
 from utils.session import session_label
-from utils.video import save_upload
 
 _EVENT_FEED_MAX = 40
 
@@ -22,12 +22,13 @@ def render(backend: Backend) -> None:
     left, right = st.columns([1, 2], gap="large")
     with left:
         _launch(backend, models)
+        _debug(backend)
         _sessions(backend, sessions)
     with right:
         session_id = st.session_state.get("session_pick")
         by_id = {item["session_id"]: item for item in sessions}
         if session_id not in by_id:
-            st.info("Запустите поток слева: здесь появится картинка и события.")
+            _blank()
             return
         _watch(backend, by_id[session_id])
 
@@ -47,12 +48,20 @@ def _launch(backend: Backend, models: list[str]) -> None:
     if source == "file":
         uploaded = st.file_uploader(
             "Видео",
-            type=[s.lstrip(".") for s in VIDEO_SUFFIXES],
+            type=["mp4", "avi", "mkv", "webm", "mov"],
             key="test_upload",
         )
-        video = save_upload(uploaded) or ""
-        if video:
-            st.video(str(VIDEOS_DIR / video))
+        if uploaded is not None:
+            stamp = f"{uploaded.name}:{uploaded.size}"
+            if st.session_state.get("uploaded_video") != stamp:
+                error = backend.upload_video(uploaded)
+                if error:
+                    st.error(error)
+                else:
+                    st.session_state["uploaded_video"] = stamp
+            if st.session_state.get("uploaded_video") == stamp:
+                video = Path(uploaded.name).name
+                st.video(uploaded)
     else:
         rtsp_url = st.text_input(
             "RTSP URL",
@@ -61,6 +70,9 @@ def _launch(backend: Backend, models: list[str]) -> None:
         )
 
     if st.button("Запустить", type="primary"):
+        if source == "file" and not video:
+            st.error("Загрузите видео")
+            return
         result = backend.register(
             source,
             video=video,
@@ -75,6 +87,26 @@ def _launch(backend: Backend, models: list[str]) -> None:
             st.session_state.pop(f"events_feed_{result['session_id']}", None)
             st.session_state.pop(f"events_since_{result['session_id']}", None)
             st.rerun()
+
+
+def _debug(backend: Backend) -> None:
+    items = [item for item in backend.settings() if item["key"].startswith("debug.")]
+    if not items:
+        return
+    st.subheader("Дебаг")
+    payload = {}
+    for item in items:
+        widget = f"demo_{item['key']}"
+        if widget not in st.session_state:
+            st.session_state[widget] = bool(item["current"])
+        st.checkbox(item["ru_name"], key=widget)
+        payload[item["key"]] = st.session_state[widget]
+    current = {item["key"]: bool(item["current"]) for item in items}
+    if payload == current:
+        return
+    result = backend.save_settings(payload)
+    if isinstance(result, str):
+        st.error(result)
 
 
 def _sessions(backend: Backend, sessions: list[dict]) -> None:
@@ -106,13 +138,20 @@ def _sessions(backend: Backend, sessions: list[dict]) -> None:
             st.rerun()
 
 
+def _blank() -> None:
+    st.iframe(
+        "<!doctype html><html><body style='margin:0;background:#000'></body></html>",
+        height=420,
+    )
+    _event_table(pd.DataFrame({"Время": [], "Сообщение": []}))
+
+
 def _watch(backend: Backend, session: dict) -> None:
     session_id = session["session_id"]
     st.iframe(session["output_webrtc"], height=420)
     live(backend, session_id)
     with st.expander("Ссылки для проверки"):
         st.text_input("WebRTC", value=session["output_webrtc"], disabled=True)
-        st.text_input("HLS", value=session["output_hls"], disabled=True)
         st.text_input(
             "Экран водителя",
             value=f"?session={session_id}",
@@ -138,18 +177,20 @@ def live(backend: Backend, session_id: str) -> None:
         feed = feed[-_EVENT_FEED_MAX:]
         st.session_state[feed_key] = feed
 
-    st.markdown("##### События")
     if not feed:
+        st.markdown("##### События")
         st.caption("Пока тихо")
         return
-    st.dataframe(
+    _event_table(
         pd.DataFrame(
             {
                 "Время": [format_ts(item.get("timestamp"), "%H:%M:%S") for item in reversed(feed)],
                 "Сообщение": [item.get("message", "") for item in reversed(feed)],
             }
-        ),
-        width="stretch",
-        hide_index=True,
-        height=220,
+        )
     )
+
+
+def _event_table(frame: pd.DataFrame) -> None:
+    st.markdown("##### События")
+    st.dataframe(frame, width="stretch", hide_index=True, height=220)

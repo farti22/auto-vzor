@@ -4,19 +4,22 @@ import logging
 import threading
 import time
 from dataclasses import dataclass
+from io import BytesIO
 
 import requests
+from PIL import Image
 
 from contracts.metrics import Meter
 from contracts.schemas import DetectionResult, Event
 from core.config import ANALYZER_URL
 from core.settings import cfg
-from services import outstream, render, store
+from services import clients, outstream, render, store
 
 log = logging.getLogger("frames")
 _meter = Meter("server", exporter=store.export_metrics)
 last: dict[str, DetectionResult] = {}
-previews: dict[str, bytes] = {}
+# Последний отрисованный кадр: RGB bytes, ширина, высота.
+_drawn: dict[str, tuple[bytes, int, int]] = {}
 # session_id -> входящий FPS (EMA).
 _perf: dict[str, dict[str, float]] = {}
 _session = requests.Session()
@@ -75,10 +78,12 @@ def accept(result: DetectionResult, preview: bytes, twinlite: bytes = b"") -> li
         _meter.add("analyzer_http", analyzer_ms)
 
     if events:
-        store.add_events(events)
+        events = store.add_events(events)
     if preview:
         if cfg.get("debug.perf"):
-            _tick_perf(result.session_id, accepted_at)
+            session = store.get_session(result.session_id)
+            if session is not None and session.client_id == clients.DEMO_ID:
+                _tick_perf(result.session_id, accepted_at)
         _enqueue_paint(
             _PaintJob(
                 result=result,
@@ -119,24 +124,34 @@ def _paint(job: _PaintJob) -> None:
     started = time.perf_counter()
     result = job.result
     recent = store.list_events(result.session_id, since=result.timestamp - 3)
-    show_perf = cfg.get("debug.perf")
+    session = store.get_session(result.session_id)
+    demo = session is not None and session.client_id == clients.DEMO_ID
+    show_perf = demo and cfg.get("debug.perf")
     perf = None
     if show_perf:
         state = _perf.get(result.session_id) or _tick_perf(result.session_id, job.accepted_at)
-        perf = {"fps": state["fps"], "tracks": len(result.detections)}
+        perf = {"fps": state["fps"]}
     picture = render.compose(
         job.preview,
         result,
         recent,
-        show_boxes=cfg.get("debug.boxes"),
-        show_lane=cfg.get("debug.lane"),
-        show_twinlite=cfg.get("debug.twinlite"),
+        show_boxes=demo and cfg.get("debug.boxes"),
+        show_lane=demo and cfg.get("debug.lane"),
+        show_twinlite=demo and cfg.get("debug.twinlite"),
         show_perf=show_perf,
+        show_meta=demo,
         perf=perf,
         twinlite_img=job.twinlite or None,
     )
-    previews[result.session_id] = picture
-    outstream.push(result.session_id, picture, captured_at=result.captured_at)
+    raw = picture.tobytes()
+    _drawn[result.session_id] = (raw, picture.width, picture.height)
+    outstream.push(
+        result.session_id,
+        raw,
+        picture.width,
+        picture.height,
+        captured_at=result.captured_at,
+    )
     _meter.add("store+render+push", (time.perf_counter() - started) * 1000)
 
 
@@ -145,4 +160,10 @@ def last_result(session_id: str) -> DetectionResult | None:
 
 
 def preview(session_id: str) -> bytes | None:
-    return previews.get(session_id)
+    drawn = _drawn.get(session_id)
+    if drawn is None:
+        return None
+    raw, width, height = drawn
+    output = BytesIO()
+    Image.frombytes("RGB", (width, height), raw).save(output, format="JPEG", quality=75)
+    return output.getvalue()

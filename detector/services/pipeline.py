@@ -16,10 +16,9 @@ def detect(
     tracker: tracker_mod.BotSort,
     lane: Lane | None,
     captured_at: float = 0.0,
-) -> DetectionResult:
-    started = time.perf_counter()
+) -> tuple[DetectionResult, dict[str, float]]:
     show = cfg.get("detector.yolo_conf")
-    raw = yolo.predict(session.model, frame, conf=min(show, tracker.low))
+    raw, speed = yolo.predict(session.model, frame, conf=min(show, tracker.low))
     height, width = frame.shape[:2]
     detections = [
         Detection(
@@ -42,6 +41,6 @@ def detect(
         detections=detections,
         corridor_ready=lane is not None,
         lane=lane,
-        yolo_ms=(time.perf_counter() - started) * 1000,
+        yolo_ms=sum(speed.values()),
         captured_at=captured_at or now,
-    )
+    ), speed

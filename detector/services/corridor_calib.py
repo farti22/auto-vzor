@@ -19,14 +19,14 @@ from services.twinlite_net import TwinLiteNetPlus
 
 log = logging.getLogger("twinlite")
 
-WEIGHTS = MODELS_DIR / "twinlitenetplus_large.pth"
+WEIGHTS = MODELS_DIR / "twinlitenetplus_medium.pth"
 _IMG = 640
 # Сколько строк у левого и правого края.
 _GRID = 24
 
 
 class _Cfg:
-    config = "large"
+    config = "medium"
 
 
 class LaneNet:
@@ -82,7 +82,10 @@ class LaneNet:
             return None
         self._model = model
         log.info(
-            "TwinLiteNet+ large на %s, потоков torch %s", self._device, torch.get_num_threads()
+            "TwinLiteNet+ %s на %s, потоков torch %s",
+            _Cfg.config,
+            self._device,
+            torch.get_num_threads(),
         )
         return model
 

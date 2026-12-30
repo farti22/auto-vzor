@@ -5,7 +5,7 @@ actor "Клиент / UI\n(Streamlit)" as client
 rectangle "АвтоВзор" as system {
   note right
     API: регистрация потока, события.
-    Видео: WebRTC/RTSP с рамками, HLS по ссылке
+    Видео: WebRTC/RTSP с рамками
     (путь {session_id}_out в MediaMTX).
   end note
 }
